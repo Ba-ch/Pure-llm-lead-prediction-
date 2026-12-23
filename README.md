@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # Scoring d'intention commerciale par logprobs
 
 Application web 100 % statique qui évalue l'intention d'achat d'un prospect dans
@@ -116,3 +117,6 @@ npm run dev
 npm test
 npm run build
 ```
+=======
+# Pure-llm-lead-prediction-
+>>>>>>> 425c4970896fa231a1c430eb75a59af648790ae4
