@@ -30,7 +30,7 @@ export function digitToClassFixed(d: number): ClassName {
  */
 export function classify(score: number, t: Thresholds): ClassName {
   if (score < t.low) return 'cold';
-  if (score <= t.high) return 'warm';
+  if (score < t.high) return 'warm';
   return 'hot';
 }
 
