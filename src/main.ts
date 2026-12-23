@@ -1,0 +1,57 @@
+/** App entry: tabs, shared layout, state hydration. */
+import './style.css';
+import { mountTabs, type TabId } from './ui/tabs';
+import { renderSettings } from './ui/settings';
+import { renderData } from './ui/data';
+import { renderScoring } from './ui/scoring';
+import { renderResults } from './ui/results';
+import { renderErrors } from './ui/errors';
+import { hydrateSettings, state } from './ui/state';
+
+hydrateSettings();
+
+const app = document.getElementById('app')!;
+app.innerHTML = `
+  <header>
+    <h1>Commercial Intent Scoring — logprobs</h1>
+    <span class="warn-badge">LLM calls are sent from your browser to the configured provider</span>
+  </header>
+`;
+
+const nav = document.createElement('div');
+app.appendChild(nav);
+
+const main = document.createElement('main');
+app.appendChild(main);
+
+// Create one host per tab; UI modules render lazily on first show.
+const hosts: Record<TabId, HTMLElement> = {
+  settings: document.createElement('div'),
+  data:     document.createElement('div'),
+  scoring:  document.createElement('div'),
+  results:  document.createElement('div'),
+  errors:   document.createElement('div')
+};
+for (const h of Object.values(hosts)) main.appendChild(h);
+
+const rendered: Record<TabId, boolean> = {
+  settings: false, data: false, scoring: false, results: false, errors: false
+};
+
+mountTabs(nav, (id: TabId) => {
+  console.log('[Tabs] onShow called:', id, 'state.results.length:', state.results.length);
+  if (id === 'results' || id === 'errors') {
+    // Always re-render these, they read state.results
+    rendered[id] = false;
+  }
+  if (rendered[id]) return;
+  rendered[id] = true;
+  console.log('[Tabs] Rendering tab:', id);
+  switch (id) {
+    case 'settings': renderSettings(hosts.settings); break;
+    case 'data':     renderData(hosts.data); break;
+    case 'scoring':  renderScoring(hosts.scoring); break;
+    case 'results':  renderResults(hosts.results); break;
+    case 'errors':   renderErrors(hosts.errors); break;
+  }
+});

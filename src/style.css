@@ -1,0 +1,114 @@
+:root {
+  --bg: #0f1419;
+  --panel: #161c23;
+  --panel-2: #1c2530;
+  --text: #e6edf3;
+  --muted: #8b949e;
+  --accent: #58a6ff;
+  --accent-2: #39d353;
+  --border: #30363d;
+  --cold: #58a6ff;
+  --warm: #e3b341;
+  --hot:  #f85149;
+  --error: #ff7b72;
+  --ok: #3fb950;
+  --warn: #d29922;
+  --review: #a371f7;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #ffffff; --panel: #f6f8fa; --panel-2: #eaeef2;
+    --text: #1f2328; --muted: #656d76; --accent: #0969da;
+    --border: #d0d7de;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 14px; }
+#app { min-height: 100vh; display: flex; flex-direction: column; }
+
+header { padding: 12px 20px; border-bottom: 1px solid var(--border); background: var(--panel); display: flex; justify-content: space-between; align-items: center; }
+header h1 { margin: 0; font-size: 16px; font-weight: 600; }
+header .warn-badge { color: var(--warn); font-size: 12px; padding: 4px 10px; background: var(--panel-2); border-radius: 6px; border: 1px solid var(--border); }
+
+nav.tabs { display: flex; border-bottom: 1px solid var(--border); background: var(--panel); padding: 0 20px; }
+nav.tabs button { background: transparent; border: none; padding: 12px 16px; color: var(--muted); cursor: pointer; font-size: 14px; border-bottom: 2px solid transparent; }
+nav.tabs button.active { color: var(--text); border-bottom-color: var(--accent); }
+nav.tabs button:hover { color: var(--text); }
+
+main { flex: 1; padding: 20px; overflow-y: auto; }
+section.tab { max-width: 1400px; margin: 0 auto; display: none; }
+section.tab.active { display: block; }
+section.tab h2 { margin: 0 0 12px; font-size: 18px; }
+
+.panel { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+.panel h3 { margin: 0 0 12px; font-size: 14px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+
+label { display: block; margin-bottom: 4px; font-size: 12px; color: var(--muted); }
+input[type=text], input[type=password], input[type=number], input[type=url], select, textarea {
+  width: 100%; padding: 8px 10px; background: var(--panel-2); border: 1px solid var(--border);
+  color: var(--text); border-radius: 6px; font-family: inherit; font-size: 13px;
+}
+textarea { resize: vertical; min-height: 60px; }
+input[type=file] { color: var(--muted); font-size: 12px; }
+input[type=checkbox] { accent-color: var(--accent); }
+
+button {
+  padding: 8px 14px; background: var(--accent); color: white; border: none; border-radius: 6px;
+  cursor: pointer; font-size: 13px; font-weight: 500;
+}
+button:hover { opacity: 0.9; }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+button.secondary { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); }
+button.danger { background: var(--error); }
+
+.row { display: flex; gap: 8px; align-items: flex-end; margin-bottom: 10px; flex-wrap: wrap; }
+.row > * { flex: 1 1 auto; }
+.row .shrink { flex: 0 0 auto; }
+
+.status { padding: 8px 12px; border-radius: 6px; font-size: 12px; margin: 8px 0; }
+.status.ok { background: color-mix(in srgb, var(--ok) 15%, transparent); color: var(--ok); }
+.status.err { background: color-mix(in srgb, var(--error) 15%, transparent); color: var(--error); }
+.status.warn { background: color-mix(in srgb, var(--warn) 15%, transparent); color: var(--warn); }
+
+.table-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 12px; }
+th, td { padding: 6px 8px; text-align: left; border-bottom: 1px solid var(--border); }
+th { position: sticky; top: 0; background: var(--panel); color: var(--muted); font-weight: 600; }
+td.num { text-align: right; font-variant-numeric: tabular-nums; }
+tr:hover td { background: var(--panel-2); }
+
+.chip { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 11px; font-weight: 600; }
+.chip.cold { background: color-mix(in srgb, var(--cold) 20%, transparent); color: var(--cold); }
+.chip.warm { background: color-mix(in srgb, var(--warm) 20%, transparent); color: var(--warm); }
+.chip.hot  { background: color-mix(in srgb, var(--hot)  20%, transparent); color: var(--hot); }
+.chip.review { background: color-mix(in srgb, var(--review) 20%, transparent); color: var(--review); }
+.chip.agree { background: color-mix(in srgb, var(--ok) 20%, transparent); color: var(--ok); }
+.chip.disagree { background: color-mix(in srgb, var(--warn) 20%, transparent); color: var(--warn); }
+
+.progress { width: 100%; height: 6px; background: var(--panel-2); border-radius: 3px; overflow: hidden; }
+.progress > div { height: 100%; background: var(--accent); transition: width 0.3s; }
+
+.chart-wrap { position: relative; height: 240px; }
+
+details { margin: 8px 0; }
+summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+
+code { background: var(--panel-2); padding: 1px 4px; border-radius: 3px; font-size: 12px; }
+pre { background: var(--panel-2); padding: 10px; border-radius: 6px; overflow-x: auto; font-size: 12px; }
+
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; font-size: 12px; }
+.kv .k { color: var(--muted); }
+.conv-preview { max-height: 120px; overflow-y: auto; background: var(--panel-2); padding: 8px; border-radius: 6px; font-size: 12px; white-space: pre-wrap; }
+
+.metrics-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+.metric-card { background: var(--panel-2); padding: 12px; border-radius: 6px; border: 1px solid var(--border); }
+.metric-card .label { font-size: 11px; color: var(--muted); text-transform: uppercase; }
+.metric-card .value { font-size: 20px; font-weight: 600; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.metric-card .ci { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+.cm-table td { text-align: center; }
+.cm-table .diag { background: color-mix(in srgb, var(--ok) 15%, transparent); }
+
+.excerpt { max-width: 400px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11px; }
+.excerpt:hover { white-space: normal; overflow: visible; }

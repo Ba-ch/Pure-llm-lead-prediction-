@@ -1,0 +1,607 @@
+# Commercial Intent Scoring — Complete Guide
+
+This is a **100% static web application** that evaluates commercial intent (likelihood to purchase) in conversations using LLM logprobs.
+
+## Table of Contents
+
+1. [Quick Start](#quick-start)
+2. [Full Workflow](#full-workflow)
+3. [Data Format](#data-format)
+4. [Understanding Results](#understanding-results)
+5. [Troubleshooting](#troubleshooting)
+6. [Concepts](#concepts)
+
+---
+
+## Quick Start
+
+### 1. Install and run
+
+```bash
+npm install
+npm run dev
+```
+
+The app opens at **http://localhost:5173**
+
+### 2. Configure API credentials (Settings tab)
+
+- **Base URL**: `https://api.openai.com/v1` (or your provider)
+- **Model name**: `gpt-4o-mini` (or any OpenAI-compatible model)
+- **API key**: Your OpenAI key (or provider key)
+- **Token limit parameter**: Choose `max_tokens` or `max_completion_tokens` based on your provider
+- Click **"Test connection"** to verify everything works
+
+### 3. Upload data (Data tab)
+
+- Choose a **CSV, XLSX, or JSONL** file
+- Select the **conversation column** (required)
+- Optionally select **label** and **label_2** columns for evaluation
+- Configure **anonymization** (emails, phone numbers, custom regex)
+- Click **"Load / refresh"**
+
+### 4. Run scoring (Scoring tab)
+
+- Adjust **class thresholds** (default 33 / 66) if needed
+- Choose a **fusion rule** (reference method is default)
+- Click **"Start scoring"**
+- Wait for progress bar to complete
+
+### 5. View results (Results tab)
+
+- See the **results table** with scores, predictions, and confidences
+- Review **score histograms** and **class distribution**
+- If labels were provided, see **evaluation metrics** (AUC, macro-F1, confusion matrices, etc.)
+
+---
+
+## Full Workflow
+
+### Step 1: Settings Tab
+
+**What it does:**
+- Configure LLM provider credentials
+- Test connection to verify setup
+
+**Required fields:**
+- Base URL (must support OpenAI-compatible `/chat/completions` endpoint)
+- Model name (e.g., `gpt-4o-mini`, `gpt-4`, etc.)
+- API key (stored securely in sessionStorage by default; use "Remember on device" for localStorage)
+
+**Test connection button:**
+- Sends a small test request asking the model to reply "5"
+- Checks for CORS, auth, and logprobs support
+- Displays clear error messages if anything fails
+
+**Key settings:**
+- **Concurrency**: How many API calls to make in parallel (default 3). Higher = faster but more expensive.
+- **Timeout**: How long to wait per call (default 30s). Increase if you have slow connection.
+- **Token limit parameter**: Some providers use `max_tokens`, others use `max_completion_tokens`.
+
+---
+
+### Step 2: Data Tab
+
+**What it does:**
+- Load conversations from CSV/XLSX/JSONL files
+- Configure data columns
+- Anonymize sensitive information before sending to API
+
+**File format requirements:**
+
+**CSV or XLSX:**
+```
+conversation,label,label_2
+"bot: Hello, how can I help?\nuser: I want to buy something","hot","hot"
+"bot: What brings you here?\nuser: Just browsing","cold","cold"
+```
+
+**JSONL (one JSON object per line):**
+```json
+{"conversation":"bot: Hello\nuser: Hi","label":"hot","label_2":"hot"}
+{"conversation":"bot: What brings you here?\nuser: Just browsing","label":"cold"}
+```
+
+**Conversation format:**
+Inside the "conversation" column, use:
+```
+bot: This is what the bot said
+user: This is what the user said
+bot: Bot response here
+user: User response here
+```
+
+Markers are **case-insensitive**: `BOT:`, `Bot:`, `AGENT:`, `ASSISTANT:` all work.
+
+**Label values:**
+- `cold` (or synonyms: froid, 0)
+- `warm` (or synonyms: tiède, tiede, 1)
+- `hot` (or synonyms: chaud, 2)
+
+You can customize synonyms in the **Label synonyms** section.
+
+**Anonymization:**
+- ✓ Emails: Removes or masks email addresses
+- ✓ Phone numbers: Removes or masks phone numbers with international support
+- ✓ Custom regex: Add patterns like `\bcustomer[ ]?id[ ]?\d+\b` to mask customer IDs
+
+Anonymization happens **before data is sent to the LLM**. This is crucial for privacy.
+
+**Preview:**
+After clicking "Load / refresh", you see:
+- **Label distribution**: How many samples in each class (cold/warm/hot)
+- **Warning** if any class has < 10 examples (small sample = less reliable)
+- **Before/after anonymization** for the first 3 rows
+
+---
+
+### Step 3: Scoring Tab
+
+**What it does:**
+- Runs both scoring methods on your data
+- Caches results to avoid duplicate API calls
+- Displays progress and handles errors
+
+**Prompts:**
+
+The app uses **two system prompts**:
+
+1. **Method 1 (0-9 scale)**: Asks the LLM to score intent on a 0-9 scale in a **single token**
+   - File: `src/prompts/v1.txt`
+   - Scoring: Expected value over `top_logprobs` digits
+   - Result: 0-100 score
+
+2. **Method 2 (A/B/C)**: Asks the LLM to choose A, B, or C
+   - File: `src/prompts/abc.txt`
+   - Scoring: Class = argmax probability
+   - Result: One of {cold, warm, hot}
+
+Both methods are run on **every conversation**, and their results are **compared**.
+
+**Configuration:**
+
+- **Class thresholds** (33 / 66): Used to convert the 0-100 score to a class
+  - Score < 33 → cold
+  - 33 ≤ score ≤ 66 → warm
+  - Score > 66 → hot
+
+  *Note:* The confidence in Method 1 uses fixed digit ranges (0-3, 4-6, 7-9) which may differ from thresholds.
+
+- **Fusion rule**: How to combine both methods
+  - **Reference method**: Use Method 1 (0-9) only
+  - **Most confident**: Use whichever method has highest confidence
+  - **Agreement required**: Both methods must agree; otherwise mark as "review"
+
+- **A/B/C order**: 
+  - `abc` (default): A=cold, B=warm, C=hot
+  - `cba` (bias test): C=cold, B=warm, A=hot (reverses positions to test position bias)
+
+- **Custom system prompt** (advanced):
+  - Leave empty to use the built-in Method 1 prompt
+  - Paste a custom prompt to test variations
+  - Each unique custom prompt gets a **new cache version**, so you're not reusing cached results from the old prompt
+
+**Progress:**
+- Shows live progress bar and row count
+- Retries on network errors (429, 5xx) with exponential backoff
+- Can cancel any time with **"Cancel"** button
+
+**Export / Import:**
+- **Export JSON**: Save results as `results.json` for backup or offline re-evaluation
+- **Import JSON**: Load previously saved results
+- **Clear cache**: Delete IndexedDB cache to force re-evaluation
+
+---
+
+### Step 4: Results Tab
+
+**What it shows (always):**
+
+- **Results table**: One row per conversation with:
+  - `score`: 0-100 score from Method 1
+  - `class`: Predicted class (cold/warm/hot)
+  - `confidence`: Confidence in that prediction
+  - `p_cold`, `p_warm`, `p_hot`: Probabilities from Method 2 (A/B/C)
+  - `agreement`: Whether both methods agree
+  - `gap`: Class difference between methods (0=same, 1=adjacent, 2=far)
+  - `final_class`: Result after applying fusion rule
+  - `label`: True label (if provided)
+
+- **Score histogram**: Distribution of scores 0-100
+
+- **Class distribution**: How many samples predicted as cold/warm/hot (compares both methods)
+
+**What it shows (if labels provided):**
+
+- **Evaluation metrics** (with 95% bootstrap confidence intervals):
+  - **AUC**: Binary classification (hot vs non-hot)
+  - **Brier score**: Probabilistic calibration error
+  - **ECE** (Expected Calibration Error): Are predicted probabilities accurate?
+  - **Accuracy**: Percent correct on 3-class task
+  - **Macro-F1**: Unweighted mean F1 across all classes
+
+- **Paired comparison** (Method 1 vs Method 2):
+  - ΔAUC: Difference in AUC
+  - ΔMacro-F1: Difference in macro-F1
+
+- **Fusion rules table**:
+  - Review rate: Percent of cases marked "review"
+  - Accuracy and macro-F1 for each fusion rule (excluding "review" cases)
+
+- **Confusion matrices**: Rows = true label, columns = predicted label
+  - Diagonal shows correct predictions
+  - Off-diagonal shows errors
+
+- **Reliability curves**: 
+  - X-axis: Predicted probability
+  - Y-axis: Observed frequency of "hot" label
+  - Perfect model is a straight line from (0,0) to (1,1)
+  - If curve is below the line, model is too confident
+
+- **Inter-rater agreement** (if label_2 provided):
+  - Weighted Cohen's kappa (quadratic): Ordinal agreement metric (0-1)
+  - Raw agreement: Simple percent match
+
+---
+
+## Data Format
+
+### Conversation Format
+
+The conversation column must use `bot:` and `user:` markers:
+
+```
+bot: Hello, I'm here to help you find a product.
+user: I'm interested in your premium plan.
+bot: Great! Let me show you the features.
+user: How much does it cost?
+bot: It's $99 per month. Would you like to try it?
+user: Yes, let me sign up!
+```
+
+**Rules:**
+- Markers can be lowercase or uppercase: `BOT:`, `Bot:`, `bot:` all work
+- Markers can also be: `AGENT:`, `ASSISTANT:`, `PROSPECT:`, `CLIENT:`
+- If a conversation has **no markers**, it's treated as a single `user:` message
+- **Empty messages** are skipped
+- Whitespace around markers is flexible
+
+**Anonymization replacements:**
+- `[EMAIL]` for email addresses
+- `[PHONE]` for phone numbers
+- `[REDACTED]` for custom regex matches
+
+Example after anonymization:
+```
+bot: Hi, we received your inquiry from [EMAIL]
+user: Yes, I called from [PHONE]. I want to buy.
+```
+
+---
+
+## Understanding Results
+
+### Scores and Classes
+
+**Method 1 (0-9 scale):**
+- LLM picks a single digit 0-9
+- Probabilities from `top_logprobs` are summed per digit
+- Expected value = Σ(digit × probability) / 9
+- Score = 100 × expected value
+- Class determined by thresholds (33 / 66 by default)
+
+**Method 2 (A/B/C):**
+- LLM picks A, B, or C
+- Probability = sum of log probabilities renormalized
+- Class = argmax (A=cold, B=warm, C=hot)
+- Confidence = highest probability
+
+### Metrics Explained
+
+**AUC (Area Under the Curve):**
+- Measures discrimination: Does the model give higher scores to "hot" than "non-hot"?
+- 0.5 = random, 1.0 = perfect
+- Threshold-independent
+
+**Brier Score:**
+- Mean squared error between predicted probability and true label
+- 0.0 = perfect, 1.0 = worst
+- Lower is better
+
+**ECE (Expected Calibration Error):**
+- Are predicted probabilities accurate?
+- If model says "80% hot", is that outcome hot ~80% of the time?
+- 0.0 = perfectly calibrated, 0.25 = very miscalibrated
+
+**Macro-F1:**
+- F1 score averaged across all 3 classes
+- Gives equal weight to cold, warm, hot
+- 0.0 = worst, 1.0 = perfect
+
+**Confusion Matrix:**
+```
+            Predicted
+            cold  warm  hot
+  cold      TP    FP    FP
+  warm      FN    TP    FP
+  hot       FN    FN    TP
+```
+- Diagonal = correct predictions
+- Off-diagonal = errors
+- Read as: "Of all true [row], how many predicted as [column]?"
+
+**Reliability Diagram:**
+- Plots predicted probability vs observed frequency
+- Perfect model: straight diagonal line
+- If dots are above line: model is **under-confident** (too pessimistic)
+- If dots are below line: model is **over-confident** (too optimistic)
+
+**Cohen's Kappa (Quadratic):**
+- Measures inter-rater agreement beyond chance
+- Uses **quadratic weights** so an off-by-1 error is penalized less than off-by-2
+- 0.0 = random, 1.0 = perfect agreement
+- Good for ordinal data (cold < warm < hot)
+
+---
+
+## Troubleshooting
+
+### "No results yet" in Results tab after scoring completes
+
+**Symptoms:**
+- Scoring finishes with "Done: X success, 0 errors"
+- Clicking Results tab shows blank or "No results yet"
+- No table, charts, or metrics
+
+**How to diagnose:**
+1. **Open browser console** (F12 → Console tab)
+2. Look for messages like:
+   ```
+   [Scoring] Results saved to state: 10 rows
+   [Tabs] onShow called: results state.results.length: 10
+   [Results] render called, state.results.length = 10
+   ```
+3. If you see these logs, the data IS being saved. Check for rendering errors:
+   ```
+   [Results] Chart rendering error: ...
+   [Results] Error building eval panel: ...
+   ```
+
+**Solutions:**
+
+**A) Results are empty (state.results.length = 0)**
+- Check the Scoring tab to confirm scoring actually completed
+- Look for red error messages in the status area
+- Try a smaller dataset (1-2 rows) to isolate the problem
+- Check API key is valid: Go to Settings and click "Test connection"
+
+**B) Charts fail to render**
+- Charts need visible canvas elements in the DOM
+- Try right-clicking → Inspect → check if canvas elements exist
+- If missing, the tab rendering might be incomplete
+- Clear browser cache (Ctrl+Shift+Delete) and reload
+
+**C) Evaluation metrics missing**
+- This only appears if at least one row has a `label` value
+- Check your Data tab: Did you select the label column?
+- If selected, check the "Label distribution" preview on Data tab
+- Make sure label values are recognized (cold/warm/hot or synonyms)
+
+**D) Still blank?**
+- Check the **Errors tab** to see if there were per-row failures
+- Look at the full console output (all [Results] logs)
+- Try exporting results.json and check if it has data
+- Try importing the JSON back; click Results tab again
+
+---
+
+### "Connection failed" in Settings tab
+
+**Test connection button shows error:**
+
+**CORS error:**
+- Your API provider doesn't allow browser requests
+- **Solution**: Set up a personal proxy server that forwards requests, then point "Base URL" to your proxy
+
+**Auth error (401 / 403):**
+- API key is invalid or expired
+- **Solution**: Regenerate your API key from the provider's dashboard
+
+**No logprobs in response:**
+- The model doesn't support `logprobs` or `top_logprobs`
+- **Solution**: Try a different model (e.g., GPT-4o or GPT-4o-mini support it)
+
+---
+
+### "No data. Import a file first"
+
+**You tried to start scoring before loading data:**
+1. Go to **Data tab**
+2. Upload a CSV/XLSX/JSONL file
+3. Select the **conversation** column
+4. Click **"Load / refresh"**
+5. Then go back to **Scoring** tab
+
+---
+
+### Results show, but numbers look wrong
+
+**Symptoms:**
+- Scores are all 0, all 100, or all the same
+- Confidence values are strange
+- Confusion matrix doesn't make sense
+
+**Common causes:**
+
+1. **Model always says the same digit:**
+   - Check the system prompt in Scoring tab
+   - Try the connection test again
+   - Try a different model
+
+2. **Thresholds are set wrong:**
+   - If `low >= high`, classification breaks
+   - Default is 33 and 66; check Scoring tab
+
+3. **Labels not normalized:**
+   - Go back to Data tab
+   - Check "Label synonyms" are correct
+   - Reload data
+
+4. **Small sample size:**
+   - Metrics are unreliable with < 30 samples
+   - Bootstrap CI will be very wide
+   - Try with more data
+
+---
+
+### "Unknown labels" error on Data tab
+
+**You have label values the app doesn't recognize:**
+
+```
+Unknown labels: label row 5: "uncertain", label row 10: "maybe"
+```
+
+**Solution:**
+1. Go back to your CSV/XLSX file
+2. Check what values are in the label column
+3. Either:
+   - Fix them to be: `cold`, `warm`, or `hot`
+   - Or add synonyms in the Data tab (e.g., uncertain → warm)
+4. Reload the file
+
+---
+
+### Browser console shows errors I don't understand
+
+**How to copy console logs for debugging:**
+1. Open browser console (F12)
+2. Right-click → Select all → Copy
+3. Paste into a text file
+4. Look for lines starting with `[Results]`, `[Scoring]`, `[Tabs]`
+5. The sequence of logs shows what happened
+
+**Example good sequence:**
+```
+[Scoring] Results saved to state: 5 rows
+[Tabs] onShow called: results state.results.length: 5
+[Results] render called, state.results.length = 5
+[Results] Starting chart rendering
+[Results] Histogram: 5 scores found
+[Results] histCanvas found: true
+[Results] classCanvas found: true
+[Results] Labels found in 5 of 5 results
+[Results] evalHost found: true
+[Results] Evaluation panel rendered successfully
+```
+
+**Example bad sequence (missing results):**
+```
+[Tabs] onShow called: results state.results.length: 0
+[Results] render called, state.results.length = 0
+```
+→ Scoring didn't save results. Check Scoring tab status.
+
+---
+
+## Concepts
+
+### Why two methods?
+
+**Method 1 (0-9 scale):**
+- Simple: One number per conversation
+- Intuitive: Scales from 0-100
+- Interpretable: Expected value is easy to explain
+
+**Method 2 (A/B/C):**
+- Discrete: Exact class prediction
+- Robust: Less influenced by edge digits
+- Comparison: Can check if both methods agree
+
+By running both and comparing, you get:
+- Robustness: If both agree, more confident
+- Validation: If they disagree, something interesting might be happening
+- Flexibility: Choose which method works best for your use case
+
+### Why bootstrap confidence intervals?
+
+Traditional metrics assume infinite samples. With small datasets (< 100 rows), small changes in data cause big changes in metrics.
+
+**Bootstrap:**
+1. Resample your data with replacement 1000 times
+2. Compute metric on each resample
+3. 2.5th and 97.5th percentile = 95% CI
+4. Wide CI = metric is unstable, trust it less
+
+This is especially important when evaluating on the same dataset you're tuning on.
+
+### Why anonymization before API call?
+
+The browser sends data **directly to the LLM provider's servers** (no intermediary). To protect privacy:
+
+1. Remove emails, phone numbers, customer IDs
+2. Remove names, locations, sensitive context
+3. Send only the conversation structure (bot/user messages)
+
+This way, the provider sees intent signals but not personally identifiable information.
+
+### Why IndexedDB caching?
+
+- **Cache key**: SHA-256 hash of (conversation, model, base URL, prompt, method)
+- **Avoids duplicate calls**: Same conversation with same settings uses cached result
+- **Offline re-evaluation**: Export results.json, disconnect, import, change fusion rule, see new results without API calls
+- **Cost savings**: Don't re-call API for identical inputs
+
+---
+
+## Tips & Best Practices
+
+1. **Start small:** Test with 5-10 rows before running on 1000
+2. **Test connection first:** Always click "Test connection" after changing settings
+3. **Anonymize thoroughly:** Review before/after preview on Data tab
+4. **Validate labels:** Check label distribution shows reasonable class counts
+5. **Don't tune thresholds on test data:** Use bootstrap CIs to avoid overfitting
+6. **Use agreement rule carefully:** "Agreement required" may mark too many as "review"
+7. **Large samples are better:** < 30 labeled rows = unreliable metrics
+8. **Monitor API costs:** Concurrency × rows = total calls; 1000 rows at concurrency 10 = fast but expensive
+
+---
+
+## Commands
+
+```bash
+npm install          # Install dependencies
+npm run dev          # Local dev server (http://localhost:5173)
+npm run build        # Production build to dist/
+npm run preview      # Preview production build locally
+npm test             # Run all tests
+npm test -- --ui     # Run tests with interactive UI
+```
+
+---
+
+## Deployment to GitHub Pages
+
+1. Push code to GitHub
+2. Enable GitHub Actions in repository settings
+3. Set up GitHub Pages to use GitHub Actions as source
+4. `.github/workflows/deploy.yml` will auto-build and deploy on each push
+
+The deployed app URL will be:
+- `https://your-username.github.io/repository-name/` (sub-path)
+- Or `https://your-domain.com/` (if custom domain configured)
+
+---
+
+## Security & Privacy
+
+- **API key stored in sessionStorage by default** (cleared on tab close)
+- Use "Remember on device" for localStorage if you trust the device
+- Click "Clear key" button to manually remove
+- Conversations are sent to your configured LLM provider (not through Anthropic servers)
+- Anonymize sensitive data **before importing** (emails, names, IDs)
+- Use a **capped-spending API key** or a **personal proxy** that keeps the real key server-side
+
+---
+
+For more info, see [README.md](README.md).
