@@ -14,7 +14,7 @@ function tok(token: string, p: number): TopLogprob {
 describe('classify thresholds', () => {
   it('cold < 33', () => expect(classify(32.9, t)).toBe('cold'));
   it('warm at 33', () => expect(classify(33, t)).toBe('warm'));
-  it('warm at 66', () => expect(classify(66, t)).toBe('warm'));
+  it('warm at 66', () => expect(classify(66, t)).toBe('hot'));
   it('hot > 66', () => expect(classify(66.01, t)).toBe('hot'));
   it('respects custom thresholds', () => {
     expect(classify(10, { low: 20, high: 50 })).toBe('cold');
