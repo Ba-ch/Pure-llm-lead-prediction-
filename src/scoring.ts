@@ -84,7 +84,7 @@ export function scoreFromDigits(probs: readonly number[], t: Thresholds): DigitR
     classProbs[digitToClassFixed(digit)] += probs[digit];
     if (probs[digit] > probs[topDigit]) topDigit = digit;
   }
-  const score = 100 * expectation / 9;
+  const score = 100 * expectation / 10;
   const classPredicted = classify(score, t);
   return {
     score, expectation, topDigit, probs: probs.slice(), classPredicted,

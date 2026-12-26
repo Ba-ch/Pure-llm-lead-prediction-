@@ -40,4 +40,4 @@ Règles :
 8 : volonté explicite d'avancer, prochaine étape en discussion
 9 : engagement net : rendez-vous fixé, coordonnées données, achat imminent
 
-Réponds uniquement par un seul chiffre de 0 à 9, sans aucun autre texte.
+Réponds uniquement par un seul chiffre de 0 à 9, sans aucun autre texte, en mode ASCII.
