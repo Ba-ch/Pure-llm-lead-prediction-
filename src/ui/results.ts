@@ -2,9 +2,11 @@
 import { Chart, registerables } from 'chart.js';
 import { bootstrapCI, pairedBootstrapDiff } from '../bootstrap';
 import { accuracy, auc, brier, confusionMatrix, ece, kappaQuadratic, macroF1, rawAgreement, reliability } from '../metrics';
-import type { ClassName, FusionRule, RowResult } from '../types';
+import type { ClassName, RowResult } from '../types';
 import { CLASSES } from '../types';
-import { fuse } from '../scoring';
+import { DEFAULT_MU, evaluateAblations } from '../ablation';
+import { evaluateCascade, type Evaluation } from '../evaluation';
+import { DEFAULT_FUSION_PARAMS, FUSION_VALIDATED } from '../fusion';
 import { addFormHelp, columnHeader, fieldLabel } from './help';
 import { mountResultTable } from './resultTable';
 import { biasSummary, methodDetails } from './methodDetails';
@@ -64,6 +66,7 @@ export function renderResults(host: HTMLElement): void {
         </div>
       </div>
 
+      ${cascadePanel(state.results)}
       <div id="r-eval"></div>
       <dialog id="r-conversation" class="conversation-dialog" aria-labelledby="r-conversation-title">
         <div class="conversation-heading">
@@ -238,20 +241,6 @@ function buildEvalPanel(results: RowResult[]): HTMLElement {
     idx => macroF1(indexed(truth, idx), indexed(predD, idx)),
     idx => macroF1(indexed(truth, idx), indexed(predA, idx)));
 
-  // Fusion rules
-  const rules: FusionRule[] = ['digit', 'highestClassRangeMass', 'agreement'];
-  const fusionRows = rules.map(rule => {
-    const preds = results.map(r => fuse(r.digit, r.abc, rule).finalClass);
-    const kept = preds.map((p, i) => ({ p, i })).filter(x => x.p !== 'review');
-    const subTruth = kept.map(x => truth[x.i]);
-    const subPred = kept.map(x => x.p as ClassName);
-    const nKept = kept.length;
-    const reviewRate = (n - nKept) / n;
-    const accCI = nKept ? bootstrapCI(nKept, idx => accuracy(indexed(subTruth, idx), indexed(subPred, idx))) : { mean: NaN, lo: NaN, hi: NaN };
-    const f1CI = nKept ? bootstrapCI(nKept, idx => macroF1(indexed(subTruth, idx), indexed(subPred, idx))) : { mean: NaN, lo: NaN, hi: NaN };
-    return { rule, nKept, reviewRate, accCI, f1CI };
-  });
-
   // Confusion matrices
   const cmD = confusionMatrix(truth, predD);
   const cmA = confusionMatrix(truth, predA);
@@ -299,18 +288,6 @@ function buildEvalPanel(results: RowResult[]): HTMLElement {
       ${metric(fieldLabel('diffF1', 'ΔMacro-F1 (1 − 2)'), diffF1)}
     </div>
 
-    <h3 style="margin-top:20px">Fusion rules</h3>
-    <div class="table-wrap"><table><thead><tr>
-      ${['fusionRule', 'reviewRate', 'accuracy', 'macroF1'].map(columnHeader).join('')}
-    </tr></thead><tbody>
-      ${fusionRows.map(f => `<tr>
-        <td>${ruleLabel(f.rule)}</td>
-        <td class="num">${(f.reviewRate * 100).toFixed(1)}%</td>
-        <td class="num">${isNaN(f.accCI.mean) ? '—' : `${(f.accCI.mean * 100).toFixed(1)}% [${(f.accCI.lo * 100).toFixed(1)}, ${(f.accCI.hi * 100).toFixed(1)}]`}</td>
-        <td class="num">${isNaN(f.f1CI.mean) ? '—' : `${f.f1CI.mean.toFixed(3)} [${f.f1CI.lo.toFixed(3)}, ${f.f1CI.hi.toFixed(3)}]`}</td>
-      </tr>`).join('')}
-    </tbody></table></div>
-
     <h3 style="margin-top:20px">${fieldLabel('confusionMatrix', 'Confusion matrices')}</h3>
     <div class="grid">
       <div>${cmHtml('Method 1 (0-9)', cmD)}</div>
@@ -348,12 +325,48 @@ function metric(label: string, ci: { mean: number; lo: number; hi: number }): st
   </div>`;
 }
 
-function ruleLabel(r: FusionRule): string {
-  switch (r) {
-    case 'digit': return 'reference method (0-9)';
-    case 'highestClassRangeMass': return 'Highest class range probability mass';
-    case 'agreement': return 'agreement required';
-  }
+function cascadePanel(rows: readonly RowResult[]): string {
+  const main = evaluateCascade(rows);
+  if (!main.total) return '';
+  const comparisons = evaluateAblations(rows);
+  const variants: [string, Evaluation][] = [
+    ['Fixed cascade', main],
+    ['Method 1 alone', comparisons.method1],
+    ['Method 2 alone', comparisons.method2],
+    ['Without soft voting', comparisons.withoutSoftVoting],
+    ['Without review', comparisons.withoutReview],
+    ['Extra mass requirement', comparisons.massRequirement]
+  ];
+  const run = rows.find(r => r.status === 'ok')?.run;
+  const params = run?.fusionParams ?? DEFAULT_FUSION_PARAMS;
+  const mu = run?.mu ?? DEFAULT_MU;
+  const sameSettings = rows.every(r => r.status !== 'ok' || (
+    (r.run?.fusionParams.tau ?? DEFAULT_FUSION_PARAMS.tau) === params.tau &&
+    (r.run?.fusionParams.w ?? DEFAULT_FUSION_PARAMS.w) === params.w &&
+    (r.run?.mu ?? DEFAULT_MU) === mu));
+  const validated = rows.every(r => r.status !== 'ok' || (r.run?.fusionValidated ?? FUSION_VALIDATED));
+  const decimal = (value: number | null) => value === null ? '—' : value.toFixed(3);
+  const percent = (value: number | null) => value === null ? '—' : (100 * value).toFixed(1) + '%';
+  const steps = (m: Evaluation) => Object.entries(m.stepDistribution)
+    .filter(([, count]) => count > 0).map(([step, count]) => `${step} ${count}`).join(' · ') || '—';
+  return `<div class="panel" id="r-cascade">
+    <h3>Fixed cascade and comparisons</h3>
+    <p>${sameSettings ? `${fieldLabel('tau')} ${params.tau} · ${fieldLabel('w')} ${params.w} · ${fieldLabel('mu')} ${mu}` : 'Settings vary by run'}
+      · ${validated ? 'Selected on validation data' : 'Includes provisional settings'}</p>
+    <p>${fieldLabel('methodAgreement')} ${percent(main.agreementRate)} ·
+       ${fieldLabel('gapDistribution')} ${main.gapDistribution.map((count, gap) => `gap ${gap} (${count})`).join(' · ')}</p>
+    <div class="table-wrap"><table><thead><tr>
+      ${['variant', 'classified', 'coverage', 'labeled', 'macroF1', 'accuracy', 'weightedKappa', 'stepDistribution'].map(columnHeader).join('')}
+    </tr></thead><tbody>
+      ${variants.map(([name, m]) => `<tr>
+        <td>${name}</td><td>${m.classified} / ${m.total}</td><td>${percent(m.coverage)}</td>
+        <td>${m.labeled}</td><td>${decimal(m.macroF1)}</td><td>${decimal(m.accuracy)}</td>
+        <td>${decimal(m.weightedKappa)}</td><td>${steps(m)}</td>
+      </tr>`).join('')}
+    </tbody></table></div>
+    <small>Coverage includes all successful rows. Quality metrics use labeled decisions outside review.
+      A dash means unavailable or inapplicable. Only the fixed cascade sets the final class.</small>
+  </div>`;
 }
 
 function cmHtml(title: string, cm: number[][]): string {

@@ -32,6 +32,9 @@ export function methodDetails(row: RowResult): string {
     ${item('abc.classRangeMass', percent(abc.classRangeMass))}
     ${item('agree', fusion.agree ? 'Yes' : 'No')}
     ${item('gap', fusion.gap)}
+    ${item('step', fusion.step)}
+    ${fusion.fusedMass === undefined ? '' : item('fusedMass', percent(fusion.fusedMass))}
+    ${row.run ? item('tau', row.run.fusionParams.tau) + item('w', row.run.fusionParams.w) : ''}
     ${item('finalClass', fusion.finalClass)}
   </div>`;
 }

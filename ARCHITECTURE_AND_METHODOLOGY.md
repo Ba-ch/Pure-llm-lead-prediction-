@@ -12,7 +12,7 @@
 4. [Detailed Mathematical Formulations](#detailed-mathematical-formulations)
 5. [Class range probability mass](#class-range-probability-mass)
 6. [Threshold Mechanism](#threshold-mechanism)
-7. [Fusion Strategies](#fusion-strategies)
+7. [Fixed fusion cascade](#fixed-fusion-cascade)
 8. [Evaluation Framework](#evaluation-framework)
 9. [Implementation Details](#implementation-details)
 10. [Validation and Robustness](#validation-and-robustness)
@@ -27,7 +27,7 @@ Both methods use the first generated token’s candidate log probabilities to es
 - **Method 1 (0-9 Ordinal Scale)**: Extracts expected value from digit logits via top-k log-probabilities, converting probabilistic intent to a continuous 0-100 score
 - **Method 2 (Discrete A/B/C)**: Direct classification using argmax over letter probabilities, providing discrete decision boundaries
 - **Class range probability mass** describes support for each method’s prediction.
-- **Fusion Framework**: Combines both methods via configurable rules (reference, consensus, or agreement-required)
+- **Fixed fusion cascade** resolves agreement, review and neighboring decisions.
 - **Statistical Rigor**: Bootstrap intervals (95% CI) on all metrics, addressing small-sample concerns
 
 ---
@@ -315,34 +315,31 @@ We recommend:
 
 ---
 
-## Fusion Strategies
+## Fixed fusion cascade
 
-### 6.1 Fusion Rules
+### 6.1 Decision steps
 
-After computing both methods, combine via configurable rule.
+The distance between the two predictions uses the shared class order cold, warm, hot.
 
-#### Rule 1: Reference Method (Default)
+| Condition | Step | Decision |
+|---|---|---|
+| A method is unavailable | `missing` | Keep the available prediction or request review. The gap sentinel is 2. |
+| Gap 0 | `agreement` | Keep the shared class. |
+| Gap 2 | `contradiction` | Send the conversation to review. |
+| Gap 1 and margin at least τ | `margin` | Keep Method 1. |
+| Gap 1 and margin below τ | `softVote` | Choose the largest weighted class probability. |
 
-Use Method 1 (0-9) as the final prediction:
-$$\text{final}_{\text{class}} = \text{class}_{\text{digit}}$$
+For each class, the soft vote combines `w × digit.classProbs[c]` and `(1 − w) × P2(c)`. Method 2 probabilities are already mapped back to the shared class order. A tie within 1e-12 favors the Method 1 prediction when it is among the maxima. Otherwise the first maximum in the shared class order wins. Only this step records the maximum as `fusedMass`.
 
-**Rationale**: Method 1 provides ordinal structure and expected value, which are interpretable.
+At weight 1, the vote uses only the fixed digit-range totals. Their largest class can differ from the threshold classification. For example, digit 3 alone gives warm at the default thresholds and assigns all digit probability to cold.
 
-#### Rule 2 — Highest class range probability mass
+### 6.2 Selection and evaluation
 
-`highestClassRangeMass` chooses Method 2 only if its class range probability mass exceeds Method 1’s. Method 1 wins ties.
+`selectParams` searches 11 margin cutoffs from 0 through 0.5 in increments of 0.05 and 11 weights from 0 through 1 in increments of 0.1. It maximizes validation macro-F1 on classified, labeled, successful rows. Ties favor higher coverage, then weights closer to 0.5, then the first point in ascending grid order.
 
-#### Rule 3 — Agreement required
+With these parameters frozen, `selectMu` checks 0.3 through 0.8 in increments of 0.1 on validation data. This extra comparison falls back to the soft vote when the margin would choose Method 1 but its class range probability mass is below μ. The production cascade ignores class range probability mass.
 
-An agreement yields the shared prediction. Any disagreement yields `review`, including adjacent classes.
-
-### 6.2 Fusion Metrics
-
-For each row, compute:
-$$\text{agree} = (\text{class}_{\text{digit}} = \text{class}_{\text{abc}})$$
-$$\text{gap} = |\text{class}_{\text{digit}} - \text{class}_{\text{abc}}|$$
-
-Track agreement rate and gap distribution to assess method concordance.
+Test evaluation uses the saved configuration. Coverage divides classified rows by all successful rows. Accuracy, macro-F1 and quadratic weighted kappa exclude review and require the first human label. Agreement and gap counts use complete method pairs. Standalone comparisons have no cascade steps. The no-soft-vote comparison routes all neighboring pairs to Method 1. The no-review comparison sends opposite predictions to the soft vote.
 
 ---
 
@@ -564,7 +561,8 @@ $$\text{delay} = \min(300, 100 \cdot 2^{\text{retries}}) + \text{jitter}(\pm 10\
 
 | Module | Tests | Coverage |
 |--------|-------|----------|
-| `scoring.ts` | 21 | Digit extraction, expected value, classify, ABC argmax, fusion |
+| `scoring.ts` | 26 | Digit extraction, expected value, classify, ABC argmax |
+| `fusion.ts` and evaluation | 11 | Cascade, selection, ablations, replay and metrics |
 | `metrics.ts` | 14 | AUC, Brier, ECE, F1, kappa, confusion matrix |
 | `bootstrap.ts` | 4 | Reproducibility, convergence, paired diffs |
 | `parse.ts` | 9 | Conversation parsing, label normalization, edge cases |
@@ -637,10 +635,11 @@ The intent score is above 66. The class range probability mass for hot is 0.75.
 
 **Interpretation**: The class range probability mass for hot is 0.80. Both methods predict hot.
 
-**Fusion output** (rule = "reference"):
+**Fixed cascade output**
 ```json
 {
   "agree": true,
+  "step": "agreement",
   "gap": 0,
   "finalClass": "hot"
 }
@@ -654,7 +653,7 @@ This architecture provides a **principled, transparent, and scientifically groun
 
 1. **Interpretability**: Every score is traceable to model logits and can be audited
 2. **Calibration**: Bootstrap intervals account for sampling uncertainty
-3. **Flexibility**: Thresholds and fusion rules are configurable without retraining
+3. **Flexibility**: Saved predictions support offline evaluation with frozen cascade settings
 4. **Privacy**: All data anonymized before API transmission
 5. **Reproducibility**: Deterministic seeding, test coverage, and validation checks
 

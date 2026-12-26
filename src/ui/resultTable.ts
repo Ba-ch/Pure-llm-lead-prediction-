@@ -1,4 +1,4 @@
-import { CLASSES, type RowResult } from '../types';
+import { CLASSES, type ClassName, type RowResult } from '../types';
 import { addFormHelp, columnHeader, fieldLabel } from './help';
 
 const classOptions = CLASSES.map(c => `<option value="${c}">${c}</option>`).join('');
@@ -18,9 +18,10 @@ export function mountResultTable(
   const bias = rows.some(row => row.biasStatus);
   const fields = [
     'id', 'excerpt', 'status', 'score', 'digit.classPredicted', 'margin', 'digit.classRangeMass',
-    'pCold', 'pWarm', 'pHot', 'abc.classPredicted', 'abc.classRangeMass', 'agree', 'gap', 'finalClass',
+    'pCold', 'pWarm', 'pHot', 'abc.classPredicted', 'abc.classRangeMass', 'agree', 'gap', 'finalClass', 'step', 'fusedMass',
     'label', 'label2', ...(bias ? ['biasClass', 'biasStatus', 'biasError'] : [])
   ];
+  const predictionColumns = fields.indexOf('finalClass') - fields.indexOf('score');
   host.innerHTML = `
     <div class="filter-actions">
       <button type="button" class="secondary" id="r-toggle-filters" aria-controls="r-filters" aria-expanded="true">Hide filters</button>
@@ -85,7 +86,7 @@ export function mountResultTable(
     page = Math.max(1, Math.min(requested, pages));
     const start = (page - 1) * limit;
     visible = matches.slice(start, start + limit);
-    body.innerHTML = renderRows(visible, bias, fields.length);
+    body.innerHTML = renderRows(visible, bias, predictionColumns);
     table.scrollTop = 0;
     table.hidden = !visible.length;
     host.querySelector('#r-page')!.textContent = pages ? `Page ${page} of ${pages}` : 'No pages';
@@ -110,7 +111,7 @@ export function mountResultTable(
       if (status && row.status !== status) return false;
       if (label && (row.label ?? 'none') !== label) return false;
       if (finalClass && row.fusion?.finalClass !== finalClass) return false;
-      if (agree && row.fusion?.agree !== (agree === 'yes')) return false;
+      if (agree && (row.status !== 'ok' || row.fusion?.agree !== (agree === 'yes'))) return false;
       if (digit && row.digit?.classPredicted !== digit) return false;
       if (abc && row.abc?.classPredicted !== abc) return false;
       if (Number.isFinite(min) && (!row.digit || row.digit.score < min)) return false;
@@ -147,7 +148,11 @@ export function mountResultTable(
   applyFilters();
 }
 
-function renderRows(results: readonly RowResult[], bias: boolean, columnCount: number): string {
+function classTag(value?: ClassName | 'review'): string {
+  return value ? `<span class="chip ${value}">${value}</span>` : '';
+}
+
+function renderRows(results: readonly RowResult[], bias: boolean, predictionColumns: number): string {
   return results.map((r, index) => {
     const id = esc(r.id);
     const conversation = `<td>
@@ -155,23 +160,29 @@ function renderRows(results: readonly RowResult[], bias: boolean, columnCount: n
       <button type="button" class="conversation-button" data-conversation="${index}" aria-haspopup="dialog" aria-label="View conversation for row ${id}">View conversation</button>
     </td>`;
     const start = `<tr><td>${id}</td>${conversation}<td>${esc(r.status)}</td>`;
-    if (r.status !== 'ok') return `${start}<td colspan="${columnCount - 3}" class="status err">${fieldLabel('error')} ${esc(r.error ?? '')}</td></tr>`;
-    const d = r.digit!, a = r.abc!, f = r.fusion!;
+    const f = r.fusion;
+    const decision = `<td>${classTag(f?.finalClass)}</td>
+      <td>${f?.step ?? '—'}</td>
+      <td class="num">${f?.fusedMass === undefined ? '—' : (f.fusedMass * 100).toFixed(1) + '%'}</td>`;
+    const labels = `<td>${classTag(r.label)}</td><td>${classTag(r.label2)}</td>`;
+    const biasCells = bias ? `<td>${classTag(r.biasClass)}</td><td>${r.biasStatus ?? ''}</td><td>${esc(r.biasError ?? '')}</td>` : '';
+    if (r.status !== 'ok') {
+      return `${start}<td colspan="${predictionColumns}" class="status err">${fieldLabel('error')} ${esc(r.error ?? '')}</td>${decision}${labels}${biasCells}</tr>`;
+    }
+    const d = r.digit!, a = r.abc!;
     return `${start}
       <td class="num">${d.score.toFixed(1)}</td>
-      <td><span class="chip ${d.classPredicted}">${d.classPredicted}</span></td>
+      <td>${classTag(d.classPredicted)}</td>
       <td class="num">${d.margin.toFixed(4)}</td>
       <td class="num">${(d.classRangeMass * 100).toFixed(1)}%</td>
       <td class="num">${(a.pCold * 100).toFixed(0)}%</td>
       <td class="num">${(a.pWarm * 100).toFixed(0)}%</td>
       <td class="num">${(a.pHot * 100).toFixed(0)}%</td>
-      <td><span class="chip ${a.classPredicted}">${a.classPredicted}</span></td>
+      <td>${classTag(a.classPredicted)}</td>
       <td class="num">${(a.classRangeMass * 100).toFixed(1)}%</td>
-      <td><span class="chip ${f.agree ? 'agree' : 'disagree'}">${f.agree ? 'yes' : 'no'}</span></td>
-      <td class="num">${f.gap}</td>
-      <td><span class="chip ${f.finalClass === 'review' ? 'review' : f.finalClass}">${f.finalClass}</span></td>
-      <td>${r.label ?? ''}</td><td>${r.label2 ?? ''}</td>
-      ${bias ? `<td>${r.biasClass ?? ''}</td><td>${r.biasStatus ?? ''}</td><td>${esc(r.biasError ?? '')}</td>` : ''}
+      <td><span class="chip ${f?.agree ? 'agree' : 'disagree'}">${f?.agree ? 'yes' : 'no'}</span></td>
+      <td class="num">${f?.gap ?? '—'}</td>
+      ${decision}${labels}${biasCells}
     </tr>`;
   }).join('');
 }

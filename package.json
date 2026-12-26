@@ -7,6 +7,8 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
+    "fusion:validate": "vite-node scripts/fusion.ts validate",
+    "fusion:evaluate": "vite-node scripts/fusion.ts evaluate",
     "test": "vitest run",
     "test:watch": "vitest"
   },

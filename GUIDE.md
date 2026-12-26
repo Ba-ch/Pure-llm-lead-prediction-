@@ -43,7 +43,7 @@ The app opens at **http://localhost:5173**
 ### 4. Run scoring (Scoring tab)
 
 - Adjust **class thresholds** (default 33 / 66) if needed
-- Choose a **fusion rule** (reference method is default)
+- Check the fixed cascade settings shown in Scoring.
 - Click **"Start scoring"**
 - Wait for progress bar to complete
 
@@ -167,16 +167,15 @@ Both methods are run on **every conversation**, and their results are **compared
 
   *Note:* The class range probability mass in Method 1 uses fixed digit ranges (0-3, 4-6, 7-9) which may differ from thresholds.
 
-- **Fusion rule**: How to combine both methods
-  - **Reference method**: Use Method 1 (0-9) only
-  - **Highest class range probability mass** selects the method with the larger value. Method 1 wins ties.
-  - **Agreement required**: Both methods must agree; otherwise mark as "review"
+- **Fixed cascade** keeps matching predictions and sends opposite predictions to review. For neighboring classes, Method 1 decides when its normalized decision margin reaches the cutoff. Otherwise both methods vote using their class probabilities.
 
 - **A/B/C order**: 
   - `abc` (default): A=cold, B=warm, C=hot
   - `cba` (bias test): C=cold, B=warm, A=hot (reverses positions to test position bias)
 
-- **Position bias sample size (N)** selects a random sample without replacement. Each sampled conversation with a prediction is also evaluated in the other order. Set N to zero to skip this check. The agreement rate and quadratic weighted Cohen’s kappa use only successful pairs.
+- **Rows to score** under **Execution** limits the run to the first rows in file order. Enter 50 to score the first 50 loaded conversations, or leave it blank to score all loaded conversations. The remaining rows stay loaded for future runs.
+
+- **Position bias sample size (N)** selects a random sample from the rows chosen for scoring without replacement. Each sampled conversation with a prediction is also evaluated in the other order. Set N to zero to skip this check. The agreement rate and quadratic weighted Cohen’s kappa use only successful pairs.
 
 - **Custom system prompt** (advanced):
   - Leave empty to use the built-in Method 1 prompt
@@ -197,6 +196,17 @@ Both methods are run on **every conversation**, and their results are **compared
 
 ---
 
+### Selecting cascade parameters
+
+Prepare two separate labeled datasets before scoring. Use the same model, prompt, label mapping and thresholds for both. Save each run with **Export JSON**. Use only the validation export for selection.
+
+```sh
+npm run fusion:validate -- validation.json
+npm run fusion:evaluate -- test.json
+```
+
+The first command writes `src/fusionParams.json`. The second command reads the frozen settings and reports test metrics and comparisons without saving changes. Both work locally on saved predictions. Rebuild a deployed app to pick up a changed settings file. Until validation, the app marks its initial settings as provisional.
+
 ### Step 4: Results Tab
 
 Use the small **i** in each table heading to read the column definition. Search by row ID or conversation text, then combine status, final class, human label, method agreement, method predictions and intent score limits. **Hide filters** collapses the controls while keeping your filters and current page. **Show filters** brings them back. **Clear filters** restores all rows even when the controls are hidden.
@@ -214,7 +224,9 @@ Choose 10, 25, 50 or 100 rows per page. Both Results CSV downloads include all m
   - `p_cold`, `p_warm`, `p_hot`: Probabilities from Method 2 (A/B/C)
   - `agreement`: Whether both methods agree
   - `gap`: Class difference between methods (0=same, 1=adjacent, 2=far)
-  - `final_class`: Result after applying fusion rule
+  - `final_class` gives the cascade decision.
+  - `step` identifies how the decision was reached. Only a soft vote has a `fusedMass` value.
+  - `tau` and `w` record the cascade settings. The additional cutoff `mu` only affects the comparison.
   - `label`: True label (if provided)
 
 - **Score histogram**: Distribution of scores 0-100
@@ -234,9 +246,8 @@ Choose 10, 25, 50 or 100 rows per page. Both Results CSV downloads include all m
   - ΔAUC: Difference in AUC
   - ΔMacro-F1: Difference in macro-F1
 
-- **Fusion rules table**:
-  - Review rate: Percent of cases marked "review"
-  - Accuracy and macro-F1 for each fusion rule (excluding "review" cases)
+- **Fixed cascade and comparisons** reports coverage over successful rows. Accuracy, macro-F1 and quadratic weighted kappa use only classified conversations with a human label. Method agreement and gap counts refer to the two original predictions, including cases sent to review.
+- Inspect both methods alone, the cascade without soft voting, the cascade without review, and the extra mass requirement. These comparisons leave the final decision unchanged.
 
 - **Confusion matrices**: Rows = true label, columns = predicted label
   - Diagonal shows correct predictions
@@ -559,7 +570,7 @@ This way, the provider sees intent signals but not personally identifiable infor
 
 - **Cache key**: SHA-256 hash of (conversation, model, base URL, prompt, method)
 - **Avoids duplicate calls**: Same conversation with same settings uses cached result
-- **Offline re-evaluation**: Export results.json, disconnect, import, change fusion rule, see new results without API calls
+- **Offline re-evaluation** replays both saved predictions with the recorded cascade settings. Older exports use the current defaults, so their final decisions can change.
 - **Cost savings**: Don't re-call API for identical inputs
 
 ---
@@ -571,7 +582,7 @@ This way, the provider sees intent signals but not personally identifiable infor
 3. **Anonymize thoroughly:** Review before/after preview on Data tab
 4. **Validate labels:** Check label distribution shows reasonable class counts
 5. **Don't tune thresholds on test data:** Use bootstrap CIs to avoid overfitting
-6. **Use agreement rule carefully:** "Agreement required" may mark too many as "review"
+6. **Check coverage alongside macro-F1.** Sending difficult cases to review affects which predictions are evaluated.
 7. **Large samples are better:** < 30 labeled rows = unreliable metrics
 8. **Monitor API costs:** Concurrency × rows = total calls; 1000 rows at concurrency 10 = fast but expensive
 

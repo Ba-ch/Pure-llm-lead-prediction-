@@ -8,11 +8,30 @@ import abcPrompt from '../prompts/abc.txt?raw';
 import { chatCompletion, LlmError, validateLlmSettings, type ChatMessage } from '../llm';
 import { cacheGet, cacheKey, cachePut, cacheClear, sha256 } from '../cache';
 import { makeController, runLimited } from '../queue';
-import { abcFromLogprobs, fuse, InvalidConversationError, scoreDigit, scoreFromDigits } from '../scoring';
-import type { AbcResult, DigitResult, FusionRule, RowResult, ScoringRunDetails } from '../types';
+import { DEFAULT_FUSION_PARAMS, FUSION_VALIDATED, fuseCascade } from '../fusion';
+import { DEFAULT_MU } from '../ablation';
+import { abcFromLogprobs, InvalidConversationError, scoreDigit, scoreFromDigits } from '../scoring';
+import type { AbcResult, DigitResult, RowResult, ScoringRunDetails } from '../types';
 import { downloadBlob } from '../csv';
 import { downloadDictionary, downloadResultsCsv, exportResultsJson, importResultsJson } from '../resultExport';
 import { state } from './state';
+
+/** The Data tab can replace the loaded rows while the Scoring form stays mounted. */
+export function refreshScoringRows(host: HTMLElement): void {
+  const limit = host.querySelector<HTMLInputElement>('#s-row-limit')!;
+  if (limit.disabled) return;
+  const available = state.rows.length;
+  limit.max = String(available);
+  const count = limit.value === '' ? available : limit.valueAsNumber;
+  const valid = limit.validity.valid;
+  host.querySelector<HTMLInputElement>('#s-bias-n')!.max = String(valid ? count : available);
+  const hint = host.querySelector('#s-row-hint')!;
+  if (!available) hint.textContent = 'Load conversations in the Data tab first.';
+  else if (!valid) hint.textContent = `Enter a whole number from 1 to ${available} or leave blank for all rows.`;
+  else hint.textContent = count === available
+    ? `All ${available} loaded rows will be scored.`
+    : `Only the first ${count} of ${available} loaded rows will be scored. Clear this field to score all rows.`;
+}
 
 export function renderScoring(host: HTMLElement): void {
   host.innerHTML = `
@@ -31,14 +50,6 @@ export function renderScoring(host: HTMLElement): void {
             <input id="s-high" type="number" min="0" max="100" step="any" required />
           </div>
           <div>
-            <label>Fusion rule</label>
-            <select id="s-fusion">
-              <option value="digit">Reference method (0-9)</option>
-              <option value="highestClassRangeMass">Highest class range probability mass</option>
-              <option value="agreement">Agreement required (else review)</option>
-            </select>
-          </div>
-          <div>
             <label>A/B/C order</label>
             <select id="s-order">
               <option value="abc">A=cold, B=warm, C=hot (default)</option>
@@ -51,6 +62,9 @@ export function renderScoring(host: HTMLElement): void {
             <small>Use 0 to skip the check. Each sampled row may need one extra call.</small>
           </div>
         </div>
+        <p>${fieldLabel('fusion', 'Fixed cascade')} · ${fieldLabel('tau')} ${DEFAULT_FUSION_PARAMS.tau} · ${fieldLabel('w')} ${DEFAULT_FUSION_PARAMS.w}
+          ${!FUSION_VALIDATED ? ' · Provisional settings pending validation' : ''}
+        </p>
         <details>
           <summary>Custom system prompt (method 0-9)</summary>
           <label for="s-custom">Method 1 instructions</label>
@@ -60,6 +74,13 @@ export function renderScoring(host: HTMLElement): void {
 
       <div class="panel">
         <h3>Execution</h3>
+        <div class="row">
+          <div class="shrink">
+            <label for="s-row-limit">Rows to score</label>
+            <input id="s-row-limit" type="number" min="1" step="1" placeholder="All loaded rows" aria-describedby="s-row-hint" />
+          </div>
+          <small id="s-row-hint" role="status"></small>
+        </div>
         <div class="row">
           <button id="s-run">Start scoring</button>
           <button id="s-cancel" class="secondary" disabled>Cancel</button>
@@ -91,7 +112,6 @@ export function renderScoring(host: HTMLElement): void {
   const $ = <T extends HTMLElement>(id: string) => host.querySelector('#' + id) as T;
   const lowI = $<HTMLInputElement>('s-low');
   const highI = $<HTMLInputElement>('s-high');
-  const fus = $<HTMLSelectElement>('s-fusion');
   const orderSel = $<HTMLSelectElement>('s-order');
   const custom = $<HTMLTextAreaElement>('s-custom');
   const runB = $<HTMLButtonElement>('s-run');
@@ -102,15 +122,17 @@ export function renderScoring(host: HTMLElement): void {
   const sample = $<HTMLDivElement>('s-sample');
   const sampleBody = $<HTMLDivElement>('s-sample-body');
 
+  const rowLimit = $<HTMLInputElement>('s-row-limit');
   const sampleSize = $<HTMLInputElement>('s-bias-n');
   addFormHelp(host, {
-    's-low': 'low', 's-high': 'high', 's-fusion': 'fusionRule', 's-order': 'order',
-    's-bias-n': 'N', 's-custom': 'customSystem', 's-include-original': 'includeOriginal'
+    's-low': 'low', 's-high': 'high', 's-order': 'order',
+    's-row-limit': 'rowsToScore', 's-bias-n': 'N', 's-custom': 'customSystem', 's-include-original': 'includeOriginal'
   });
   sampleSize.value = String(state.N);
+  rowLimit.oninput = () => refreshScoringRows(host);
+  refreshScoringRows(host);
   lowI.value = String(state.thresholds.low);
   highI.value = String(state.thresholds.high);
-  fus.value = state.fusionRule;
   orderSel.value = state.invertAbc ? 'cba' : 'abc';
   custom.value = state.customSystem ?? '';
 
@@ -152,6 +174,13 @@ export function renderScoring(host: HTMLElement): void {
   cancelB.onclick = () => ctrl?.cancel();
 
   runB.onclick = async () => {
+    refreshScoringRows(host);
+    if (!state.rows.length || !rowLimit.checkValidity()) {
+      status.textContent = $('s-row-hint').textContent;
+      rowLimit.focus();
+      return;
+    }
+    const total = rowLimit.value === '' ? state.rows.length : rowLimit.valueAsNumber;
     const low = lowI.valueAsNumber;
     const high = highI.valueAsNumber;
     const N = sampleSize.valueAsNumber;
@@ -159,13 +188,13 @@ export function renderScoring(host: HTMLElement): void {
       status.textContent = 'Choose intent score thresholds from 0 to 100 with the lower threshold at or below the upper threshold.';
       return;
     }
-    if (!sampleSize.checkValidity() || N > state.rows.length) {
-      status.textContent = `Choose a whole number from 0 to ${state.rows.length} for the position bias sample size.`;
+    if (!sampleSize.checkValidity()) {
+      status.textContent = `Choose a whole number from 0 to ${total} for the position bias sample size.`;
       return;
     }
+    const selectedRows = state.rows.slice(0, total);
     state.N = N;
     state.thresholds = { low, high };
-    state.fusionRule = fus.value as FusionRule;
     state.invertAbc = orderSel.value === 'cba';
     const customText = custom.value.trim();
     state.customSystem = customText || null;
@@ -174,10 +203,6 @@ export function renderScoring(host: HTMLElement): void {
       state.customSystemVersion = `v1-custom-${h}`;
     } else {
       state.customSystemVersion = 'v1';
-    }
-    if (!state.rows.length) {
-      status.innerHTML = `<div class="status err">No data. Import a file in the Data tab.</div>`;
-      return;
     }
     const settings = { ...state.connection.settings };
     try {
@@ -192,7 +217,7 @@ export function renderScoring(host: HTMLElement): void {
     runB.disabled = true; cancelB.disabled = false;
     ctrl = makeController();
     status.innerHTML = '';
-    const total = state.rows.length;
+    rowLimit.disabled = true;
     const sampled = samplePositions(total, N);
     bar.style.width = '0%'; txt.textContent = `0 / ${total}`;
     const promptDigit = state.customSystem ?? v1Prompt;
@@ -202,13 +227,13 @@ export function renderScoring(host: HTMLElement): void {
       provider: settings.provider ?? 'openai',
       model: settings.model,
       thresholds: { low, high },
-      fusionRule: state.fusionRule,
-      abcOrder: order, N, top_logprobs: settings.topLogprobs ?? MAX_TOP_LOGPROBS,
+      fusionParams: { ...DEFAULT_FUSION_PARAMS }, mu: DEFAULT_MU, fusionValidated: FUSION_VALIDATED,
+      abcOrder: order, rowsToScore: total, N, top_logprobs: settings.topLogprobs ?? MAX_TOP_LOGPROBS,
       logprobs: true, max_tokens: 1,
       temperature: 0
     };
 
-    const tasks: (() => Promise<RowResult>)[] = state.rows.map((r, index) => async () => {
+    const tasks: (() => Promise<RowResult>)[] = selectedRows.map((r, index) => async () => {
       const result: RowResult = {
         status: 'ok',
         id: r.id,
@@ -254,11 +279,12 @@ export function renderScoring(host: HTMLElement): void {
         }
         result.digit = dResult;
         result.abc = await scoreLetters(order);
-        result.fusion = fuse(result.digit, result.abc, run.fusionRule);
       } catch (e) {
         result.status = failureStatus(e);
         result.error = (e as Error).message;
       }
+
+      result.fusion = fuseCascade(result.digit, result.abc, run.fusionParams);
 
       if (sampled.has(index)) {
         if (!result.abc || ctrl?.cancelled()) {
@@ -290,6 +316,8 @@ export function renderScoring(host: HTMLElement): void {
       ${state.results.length - invalid - errors} scored, ${invalid} invalid, ${errors} errors.
     </div>`;
     runB.disabled = false; cancelB.disabled = true;
+    rowLimit.disabled = false;
+    refreshScoringRows(host);
     showDetails();
   };
 

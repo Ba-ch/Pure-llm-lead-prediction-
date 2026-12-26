@@ -1,3 +1,5 @@
+import { DEFAULT_FUSION_PARAMS, FUSION_VALIDATED, fuseCascade, isFusionParams } from './fusion';
+import { DEFAULT_MU, isMu } from './ablation';
 import { dataDictionary } from './fieldHelp';
 import { positionBias } from './positionBias';
 import { scoreFromDigits } from './scoring';
@@ -37,9 +39,16 @@ export function exportResultsCsv(results: readonly RowResult[], options?: { incl
       agreement: !fusion ? '' : fusion?.agree ? 'yes' : 'no',
       gap: fusion?.gap,
       final_class: fusion?.finalClass,
+      step: fusion?.step,
+      fusedMass: fusion?.fusedMass,
+      tau: run?.fusionParams.tau,
+      w: run?.fusionParams.w,
+      mu: run?.mu,
+      fusionValidated: run?.fusionValidated,
       label: r.label,
       label_2: r.label2,
       error: spreadsheetText(r.error),
+      rowsToScore: run?.rowsToScore,
       N: run?.N,
       biasClass: r.biasClass,
       biasStatus: r.biasStatus,
@@ -59,7 +68,6 @@ export function exportResultsCsv(results: readonly RowResult[], options?: { incl
       threshold_low: run?.thresholds?.low,
       threshold_high: run?.thresholds?.high,
       abc_order: run?.abcOrder,
-      fusion_rule: run?.fusionRule,
       top_logprobs: run?.top_logprobs,
       logprobs: run?.logprobs,
       max_tokens: run?.max_tokens,
@@ -74,7 +82,7 @@ export function exportResultsCsv(results: readonly RowResult[], options?: { incl
 
 export function exportResultsJson(results: readonly RowResult[], includeOriginal: boolean): string {
   const payload = { results, positionBias: positionBias(results), dataDictionary: dataDictionary() };
-  return JSON.stringify(payload, (key, value) => key === 'textOriginal' && !includeOriginal ? undefined : value, 2);
+  return JSON.stringify(payload, (key, value) => key === 'fusionRule' || (key === 'textOriginal' && !includeOriginal) ? undefined : value, 2);
 }
 
 export function downloadDictionary(): void {
@@ -88,17 +96,18 @@ export function downloadResultsCsv(rows: readonly RowResult[], options?: { inclu
 
 /** Read current exports and earlier arrays. Rebuild old method fields from saved probabilities. */
 export function importResultsJson(text: string): RowResult[] {
-  const payload = JSON.parse(text);
-  const rows: RowResult[] = Array.isArray(payload) ? payload : payload?.results;
+  const payload: unknown = JSON.parse(text);
+  const data: unknown = payload && typeof payload === 'object' && 'results' in payload ? payload.results : payload;
+  const rows = data as RowResult[];
   if (!Array.isArray(rows)) throw new Error('Choose a JSON export containing a results array.');
   return rows.map((row, index) => {
     const fail = () => new Error(`Result ${index + 1} is incomplete or has invalid field values. Choose a scoring export.`);
     if (!row || typeof row.id !== 'string') throw fail();
-    const { digit, abc, fusion, run, label, label2, biasClass, biasStatus } = row;
+    const { digit, abc, run, label, label2, biasClass, biasStatus } = row;
     const status = row.status ?? (row.error ? 'error' : 'ok');
     const statuses = ['ok', 'invalid', 'error'];
     if (!statuses.includes(status) || (biasStatus !== undefined && !statuses.includes(biasStatus)) ||
-        (status === 'ok' && (!digit || !abc || !fusion || row.error)) ||
+        (status === 'ok' && (!digit || !abc || row.error)) ||
         [label, label2, biasClass].some(value => value != null && !CLASSES.includes(value)) ||
         [row.textAnonymised, row.textOriginal, row.excerpt, row.error, row.biasError].some(value =>
           value != null && typeof value !== 'string')) throw fail();
@@ -108,14 +117,19 @@ export function importResultsJson(text: string): RowResult[] {
       textOriginal: row.textOriginal, label, label2, error: row.error, biasClass, biasStatus, biasError: row.biasError
     };
     if (run) {
-      const { model, provider, thresholds, abcOrder, fusionRule, N, temperature, max_tokens, logprobs, top_logprobs } = run;
+      const { model, provider, thresholds, abcOrder, fusionParams, mu, rowsToScore, N, temperature, max_tokens, logprobs, top_logprobs } = run;
+      if (fusionParams !== undefined && !isFusionParams(fusionParams)) throw fail();
+      if (mu != null && !isMu(mu)) throw fail();
+      if (rowsToScore !== undefined && (!Number.isSafeInteger(rowsToScore) || rowsToScore < 1)) throw fail();
       if (!['abc', 'cba'].includes(abcOrder) || !Number.isFinite(thresholds?.low) ||
           !Number.isFinite(thresholds?.high) || typeof model !== 'string' ||
           !['openai', 'vertex_gemini', 'ollama'].includes(provider)) throw fail();
       result.run = {
         model, provider, thresholds: { low: thresholds.low, high: thresholds.high }, abcOrder,
-        fusionRule: fusionRule === 'digit' || fusionRule === 'agreement' ? fusionRule : 'highestClassRangeMass',
-        N, temperature, max_tokens, logprobs, top_logprobs
+        fusionParams: fusionParams ? { tau: fusionParams.tau, w: fusionParams.w } : { ...DEFAULT_FUSION_PARAMS },
+        mu: mu ?? DEFAULT_MU,
+        fusionValidated: fusionParams ? run.fusionValidated === true : FUSION_VALIDATED,
+        rowsToScore, N, temperature, max_tokens, logprobs, top_logprobs
       };
     }
 
@@ -126,7 +140,7 @@ export function importResultsJson(text: string): RowResult[] {
       if (!CLASSES.includes(classPredicted) || !Array.isArray(probs) || probs.length !== 10 ||
           !validDistribution(probs)) throw fail();
       const rebuilt = scoreFromDigits(probs, run?.thresholds ?? { low: 33, high: 66 });
-      // Keep the recorded prediction and fusion for historical runs, including the old upper boundary.
+      // Preserve historical method predictions, including the old upper boundary.
       result.digit = { ...rebuilt, classPredicted, classRangeMass: rebuilt.classProbs[classPredicted] };
     }
     if (abc) {
@@ -134,11 +148,9 @@ export function importResultsJson(text: string): RowResult[] {
       if (!CLASSES.includes(classPredicted) || !validDistribution([pCold, pWarm, pHot])) throw fail();
       result.abc = { pCold, pWarm, pHot, classPredicted, classRangeMass: Math.max(pCold, pWarm, pHot) };
     }
-    if (fusion) {
-      const { agree, gap, finalClass } = fusion;
-      if (typeof agree !== 'boolean' || ![0, 1, 2].includes(gap) ||
-          (finalClass !== 'review' && !CLASSES.includes(finalClass))) throw fail();
-      result.fusion = { agree, gap, finalClass };
+    // Replaying the fixed cascade also upgrades historical rows that have no step.
+    if (status === 'ok' || row.fusion) {
+      result.fusion = fuseCascade(result.digit, result.abc, result.run?.fusionParams);
     }
     return result;
   });

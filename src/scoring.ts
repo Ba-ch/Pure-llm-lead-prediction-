@@ -1,7 +1,6 @@
 import type {
-  AbcResult, ClassName, DigitResult, FusionResult, FusionRule, Thresholds, TopLogprob
+  AbcResult, ClassName, DigitResult, Thresholds, TopLogprob
 } from './types';
-import { CLASS_INDEX } from './types';
 
 /** Fixed digit ranges for Method 1 class range probability mass. */
 export const DIGIT_CLASS_RANGE: Record<ClassName, [number, number]> = {
@@ -118,32 +117,4 @@ export function abcFromLogprobs(
   const classRangeMass = Math.max(pA, pB, pC);
   const classPredicted = pCold === classRangeMass ? 'cold' : pB === classRangeMass ? 'warm' : 'hot';
   return { pCold, pWarm: pB, pHot, classPredicted, classRangeMass };
-}
-
-/** Fuse two method predictions and expose agreement / class-gap. */
-export function fuse(
-  d: DigitResult | undefined,
-  a: AbcResult | undefined,
-  rule: FusionRule
-): FusionResult {
-  const left = d?.classPredicted;
-  const right = a?.classPredicted;
-  if (!left || !right) {
-    // When one side is missing we still produce a sentinel to keep columns stable.
-    return { agree: false, gap: 2, finalClass: left ?? right ?? 'review' };
-  }
-  const agree = left === right;
-  const gap = Math.abs(CLASS_INDEX[left] - CLASS_INDEX[right]) as 0 | 1 | 2;
-  let finalClass: ClassName | 'review';
-  switch (rule) {
-    case 'digit':
-      finalClass = left; break;
-    case 'highestClassRangeMass':
-      finalClass = (a!.classRangeMass > d!.classRangeMass) ? right : left; break;
-    case 'agreement':
-      if (agree) finalClass = left;
-      else finalClass = gap === 2 ? 'review' : 'review';
-      break;
-  }
-  return { agree, gap, finalClass };
 }

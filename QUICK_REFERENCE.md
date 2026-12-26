@@ -67,7 +67,7 @@ user: Too expensive, goodbye
 | High threshold | 0-100 (default: 66) | Score > high → hot |
 | Position bias sample size (N) | 0 to the number of conversations | Compare both letter orders on a random sample |
 | Candidate tokens | 10–20, default 20 | Number requested for the single output token |
-| Fusion rule | digit / highestClassRangeMass / agreement | How to combine methods |
+| Fixed cascade | Agreement, contradiction, margin, soft vote | Opposite predictions go to review. Parameters come from `src/fusionParams.json`. |
 | A/B/C order | abc / cba | Test for position bias |
 | Custom prompt | (optional) | Test prompt variations |
 
@@ -201,7 +201,7 @@ user: Just looking","cold","cold"
 - Reduce concurrency (slower, cheaper)
 - Use cheaper model (gpt-3.5-turbo is 10x cheaper)
 - Use cache: If you re-run same data, cached results are free
-- Batch process: Run once, export, re-import, change fusion rule = no new API calls
+- Reimport a results JSON export to replay the cascade without new API calls.
 
 ---
 
@@ -224,6 +224,8 @@ user: Just looking","cold","cold"
 npm run dev              # Dev server (localhost:5173)
 npm run build            # Production build
 npm test                 # Run tests
+npm run fusion:validate -- validation.json  # Select settings on validation data only
+npm run fusion:evaluate -- test.json        # Evaluate a separate test set with saved settings
 npm run preview          # Preview built app locally
 npm run build && npm run preview  # Build then preview
 ```

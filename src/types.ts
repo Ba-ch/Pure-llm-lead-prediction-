@@ -49,20 +49,28 @@ export interface AbcResult {
   classRangeMass: number;     // renormalized probability of the predicted letter
 }
 
-export type FusionRule = 'digit' | 'highestClassRangeMass' | 'agreement';
+export interface FusionParams { tau: number; w: number }
+export type FusionStep = 'agreement' | 'contradiction' | 'margin' | 'softVote' | 'missing';
+export interface FusionOptions { softVoting?: boolean; review?: boolean }
 
 export interface FusionResult {
   agree: boolean;
   gap: 0 | 1 | 2;
   finalClass: ClassName | 'review';
+  step: FusionStep;
+  fusedMass?: number;
 }
 
 export interface ScoringRunDetails {
   model: string;
   provider: LlmProvider;
   thresholds: Thresholds;
-  fusionRule: FusionRule;
+  fusionParams: FusionParams;
+  fusionRule?: string; // Legacy input only.
+  mu?: number; // Comparison only.
+  fusionValidated?: boolean;
   abcOrder: 'abc' | 'cba';
+  rowsToScore?: number; // Earlier exports did not record the requested row count.
   N: number;
   top_logprobs: number;
   temperature: number;

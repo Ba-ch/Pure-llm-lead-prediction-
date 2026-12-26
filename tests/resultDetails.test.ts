@@ -1,12 +1,13 @@
 import Papa from 'papaparse';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { __setFakeDbForTests } from '../src/cache';
+import { DEFAULT_FUSION_PARAMS } from '../src/fusion';
 import { positionBias, samplePositions } from '../src/positionBias';
 import { downloadBlob } from '../src/csv';
 import { exportResultsCsv, exportResultsJson } from '../src/resultExport';
 import type { RowResult } from '../src/types';
 import { renderResults } from '../src/ui/results';
-import { renderScoring } from '../src/ui/scoring';
+import { refreshScoringRows, renderScoring } from '../src/ui/scoring';
 import { state } from '../src/ui/state';
 
 vi.mock('chart.js', () => ({
@@ -63,9 +64,13 @@ describe('detailed scoring results', () => {
     download.click();
     const first = readCsv(vi.mocked(downloadBlob).mock.calls[0][1])[0];
     expect(first).toMatchObject({
-      model: 'test-model', threshold_low: '30', threshold_high: '70', fusion_rule: 'digit', abc_order: 'abc',
+      model: 'test-model', threshold_low: '30', threshold_high: '70', tau: String(DEFAULT_FUSION_PARAMS.tau), w: String(DEFAULT_FUSION_PARAMS.w), abc_order: 'abc',
       label: 'warm', top_digit: '5', conversation_as_scored: scoredText
     });
+    expect(first.step).toBe(state.results[0].fusion?.step);
+    expect(first).not.toHaveProperty('fusion_rule');
+    expect(state.results[0].run?.fusionParams).toEqual(DEFAULT_FUSION_PARAMS);
+    expect(host.querySelector('#s-fusion')).toBeNull();
     expect(Number(first.p_digit_5)).toBeGreaterThan(0.5);
     expect(Number(first.p_warm)).toBeGreaterThan(0.5);
     expect(first).not.toHaveProperty('conversation_original');
@@ -87,6 +92,56 @@ describe('detailed scoring results', () => {
     await vi.waitFor(() => expect(state.results[0].run?.thresholds.high).toBe(score));
     expect(state.results[0].digit).toMatchObject({ classPredicted: 'warm', margin: 0 });
     expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('scores only the requested first rows and keeps the rest loaded for the next run', async () => {
+    __setFakeDbForTests({ get: async () => undefined, put: async () => {}, clear: async () => {} });
+    const fetch = vi.fn(async () => {
+      const top_logprobs = [...'0123456789ABC'].map((token, i) => ({ token, logprob: -i }));
+      return new Response(JSON.stringify({ choices: [{
+        message: { content: '0' }, logprobs: { content: [{ token: '0', top_logprobs }] }
+      }] }));
+    });
+    vi.stubGlobal('fetch', fetch);
+    state.connection = { ...state.connection, settings: { ...state.connection.settings,
+      baseUrl: 'https://model.example.test/v1', model: 'test-model' } };
+    const host = document.createElement('div');
+    renderScoring(host);
+    state.rows = ['1', '2', '3'].map(id => ({ id, rawText: id, anonymised: id }));
+    refreshScoringRows(host);
+    const limit = host.querySelector<HTMLInputElement>('#s-row-limit')!;
+    const sample = host.querySelector<HTMLInputElement>('#s-bias-n')!;
+    const run = host.querySelector<HTMLButtonElement>('#s-run')!;
+    expect(limit.max).toBe('3');
+    for (const invalid of ['0', '-1', '1.5', '4']) {
+      limit.value = invalid;
+      run.click();
+      expect(host.querySelector('#s-status')?.textContent).toContain('1 to 3');
+    }
+    limit.value = '2';
+    limit.dispatchEvent(new Event('input'));
+    expect(host.querySelector('#s-row-hint')?.textContent).toContain('first 2 of 3');
+    sample.value = '3';
+    run.click();
+    expect(host.querySelector('#s-status')?.textContent).toContain('0 to 2');
+    expect(fetch).not.toHaveBeenCalled();
+    sample.value = '1';
+    run.click();
+    await vi.waitFor(() => expect(state.results).toHaveLength(2));
+    expect(state.results.map(row => row.id)).toEqual(['1', '2']);
+    expect(positionBias(state.results).pairCount).toBe(1);
+    expect(fetch).toHaveBeenCalledTimes(5);
+    expect(state.rows).toHaveLength(3);
+    expect(host.querySelector('#s-progress-txt')?.textContent).toBe('2 / 2');
+    expect(readCsv(exportResultsCsv(state.results)).map(row => row.rowsToScore)).toEqual(['2', '2']);
+    expect(JSON.parse(exportResultsJson(state.results, false)).results[0].run.rowsToScore).toBe(2);
+
+    limit.value = '';
+    sample.value = '0';
+    run.click();
+    await vi.waitFor(() => expect(state.results).toHaveLength(3));
+    expect(fetch).toHaveBeenCalledTimes(11);
+    expect(host.querySelector('#s-progress-txt')?.textContent).toBe('3 / 3');
   });
 
   it('continues after invalid conversations and compares only valid reversed pairs', async () => {
@@ -112,6 +167,8 @@ describe('detailed scoring results', () => {
     await vi.waitFor(() => expect(state.results).toHaveLength(4));
     expect(state.results.map(r => r.status)).toEqual(['invalid', 'invalid', 'ok', 'ok']);
     expect(state.results[0].error).toMatch(/invalid.*no digit/);
+    expect(state.results[0].fusion).toMatchObject({ step: 'missing', finalClass: 'review' });
+    expect(state.results[1].fusion).toMatchObject({ step: 'missing', finalClass: state.results[1].digit?.classPredicted });
     expect(state.results[1].error).toMatch(/invalid.*no letter A\/B\/C/);
     expect(state.results[2].biasClass).toBe('hot');
     expect(state.results[3].biasStatus).toBe('invalid');
@@ -150,7 +207,7 @@ describe('detailed scoring results', () => {
       digit: { score: 50, expectation: 4.5, topDigit: 4, probs: [0,0,0,0,0.5,0.5,0,0,0,0],
         margin: 0.97, classPredicted: 'warm', classRangeMass: 1, classProbs: { cold: 0, warm: 1, hot: 0 } },
       abc: { pCold: 0, pWarm: 0, pHot: 1, classPredicted: 'hot', classRangeMass: 1 },
-      fusion: { agree: false, gap: 1, finalClass: 'review' }
+      fusion: { agree: false, gap: 1, finalClass: 'warm', step: 'margin' }
     }));
     rows.push({ id: '29', status: 'invalid', excerpt: '', textAnonymised: 'user : missing', error: 'No digit', biasStatus: 'invalid' });
     state.results = rows;
@@ -174,7 +231,7 @@ describe('detailed scoring results', () => {
     change('status', 'ok');
     change('digit', 'warm');
     change('abc', 'hot');
-    change('final', 'review');
+    change('final', 'warm');
     change('agree', 'no');
     change('label', 'none');
     change('min', '50');
@@ -236,7 +293,7 @@ describe('detailed scoring results', () => {
       status: 'ok', id: '1', excerpt: 'Quote request', textAnonymised: scoredText, textOriginal: originalText,
       digit: { margin: 0.3, classProbs: { cold: 0.2, warm: 0.5, hot: 0.3 }, score: 60, expectation: 5.4, topDigit: 5, probs: Array(10).fill(0.1), classPredicted: 'warm', classRangeMass: 0.5 },
       abc: { pCold: 0.1, pWarm: 0.8, pHot: 0.1, classPredicted: 'warm', classRangeMass: 0.8 },
-      fusion: { agree: true, gap: 0, finalClass: 'warm' }
+      fusion: { agree: true, gap: 0, finalClass: 'warm', step: 'agreement' }
     };
     state.results = [row, { status: 'error', id: '2', excerpt: 'Provider error', textAnonymised: 'user : <img src=x> Retry me', error: 'Unavailable' }];
     const host = document.createElement('div');

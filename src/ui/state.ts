@@ -1,7 +1,7 @@
 /** Shared mutable UI state (small, intentional global). */
 import type { AnonConfig } from '../anonymize';
 import { DEFAULT_ANON } from '../anonymize';
-import type { ClassName, FusionRule, RowResult, Thresholds } from '../types';
+import type { ClassName, RowResult, Thresholds } from '../types';
 import type { LabelSynonyms } from '../parse';
 import { DEFAULT_SYNONYMS } from '../parse';
 import { defaultConnection, loadConnections, type LlmConnection } from '../storage';
@@ -24,7 +24,6 @@ export interface AppState {
 
   N: number;
   thresholds: Thresholds;
-  fusionRule: FusionRule;
   invertAbc: boolean;
   customSystem: string | null;     // null = use default v1 prompt
   customSystemVersion: string;     // cache-key version suffix
@@ -40,7 +39,6 @@ export const state: AppState = {
   limitN: null,
   N: 0,
   thresholds: { low: 33, high: 66 },
-  fusionRule: 'digit',
   invertAbc: false,
   customSystem: null,
   customSystemVersion: 'v1',

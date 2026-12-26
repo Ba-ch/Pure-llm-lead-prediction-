@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import {
   abcFromLogprobs, classify, decisionMargin, extractAbcDistribution, extractDigitDistribution,
-  fuse, scoreDigit, scoreFromDigits
+  scoreDigit, scoreFromDigits
 } from '../src/scoring';
-import type { AbcResult, DigitResult, TopLogprob } from '../src/types';
+import type { TopLogprob } from '../src/types';
 
 const t = { low: 33, high: 66 };
 
@@ -130,31 +130,5 @@ describe('ABC argmax and class range probability mass', () => {
   });
   it('throws when no letter present', () => {
     expect(() => extractAbcDistribution([tok('5', 0.5), tok('a', 0.5)])).toThrow(/invalid.*no letter A\/B\/C/);
-  });
-});
-
-describe('fuse (fusion rules)', () => {
-  const d: DigitResult = { margin: 4 / 34, classProbs: { cold: 0.2, warm: 0.2, hot: 0.6 }, score: 70, expectation: 7, topDigit: 7, probs: new Array(10).fill(0), classPredicted: 'hot', classRangeMass: 0.6 };
-  const a: AbcResult = { pCold: 0.1, pWarm: 0.2, pHot: 0.7, classPredicted: 'hot', classRangeMass: 0.7 };
-  const aCold: AbcResult = { pCold: 0.8, pWarm: 0.1, pHot: 0.1, classPredicted: 'cold', classRangeMass: 0.8 };
-
-  it('agreement: agree + gap 0', () => {
-    const f = fuse(d, a, 'agreement');
-    expect(f.agree).toBe(true);
-    expect(f.gap).toBe(0);
-    expect(f.finalClass).toBe('hot');
-  });
-  it('agreement: disagreement → review', () => {
-    const f = fuse(d, aCold, 'agreement');
-    expect(f.agree).toBe(false);
-    expect(f.gap).toBe(2);
-    expect(f.finalClass).toBe('review');
-  });
-  it('digit rule: always picks method 1', () => {
-    expect(fuse(d, aCold, 'digit').finalClass).toBe('hot');
-  });
-  it('highestClassRangeMass: picks the highest class range probability mass', () => {
-    expect(fuse(d, { ...aCold, classRangeMass: d.classRangeMass }, 'highestClassRangeMass').finalClass).toBe('hot');
-    expect(fuse(d, aCold, 'highestClassRangeMass').finalClass).toBe('cold'); // 0.8 > 0.6
   });
 });

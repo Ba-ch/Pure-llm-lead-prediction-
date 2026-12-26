@@ -3,7 +3,7 @@ import './style.css';
 import { mountTabs, type TabId } from './ui/tabs';
 import { renderSettings } from './ui/settings';
 import { renderData } from './ui/data';
-import { renderScoring } from './ui/scoring';
+import { refreshScoringRows, renderScoring } from './ui/scoring';
 import { renderResults } from './ui/results';
 import { renderErrors } from './ui/errors';
 import { hydrateSettings, state } from './ui/state';
@@ -44,7 +44,10 @@ mountTabs(nav, (id: TabId) => {
     // Always re-render these, they read state.results
     rendered[id] = false;
   }
-  if (rendered[id]) return;
+  if (rendered[id]) {
+    if (id === 'scoring') refreshScoringRows(hosts.scoring);
+    return;
+  }
   rendered[id] = true;
   console.log('[Tabs] Rendering tab:', id);
   switch (id) {

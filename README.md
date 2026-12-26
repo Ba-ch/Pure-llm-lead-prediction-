@@ -9,8 +9,18 @@ une conversation `bot:` / `user:`. Deux méthodes sont comparées :
 2. **Méthode 2 (contrôle)** : une classe **A/B/C** avec `argmax` et probabilité
    renormalisée de la lettre retenue.
 
-Les deux méthodes sont fusionnées selon une règle configurable
-(méthode de référence, masse de probabilité de la classe la plus élevée, ou accord requis).
+La cascade fixe conserve les accords et envoie les prédictions opposées en révision.
+Pour deux classes voisines, elle utilise la méthode 1 si sa marge atteint le seuil τ.
+Sinon, elle combine les probabilités des deux méthodes avec le poids w.
+Les paramètres de `src/fusionParams.json` sont provisoires jusqu’à la validation.
+
+Utilisez deux exports JSON annotés et distincts. La première commande enregistre les paramètres
+sur le jeu de validation. La seconde évalue le jeu de test sans modifier ces paramètres.
+
+```sh
+npm run fusion:validate -- validation.json
+npm run fusion:evaluate -- test.json
+```
 
 L'évaluation (AUC, Brier, ECE, macro-F1, matrice de confusion, fiabilité,
 kappa pondéré) s'affiche dès qu'une colonne `label` est présente, avec des

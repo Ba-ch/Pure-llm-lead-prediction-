@@ -3,7 +3,7 @@ import { FIELD_HELP } from '../fieldHelp';
 // Outside results tables, reserve icons for settings and concepts that need explanation.
 const tooltipFields = new Set([
   'top_logprobs', 'maxTokensParam', 'logprob', 'customPatterns',
-  'low', 'high', 'fusionRule', 'N', 'includeOriginal',
+  'low', 'high', 'fusion', 'tau', 'w', 'step', 'fusedMass', 'N', 'includeOriginal',
   'expectation', 'margin', 'digit.classRangeMass', 'abc.classRangeMass', 'gap',
   'positionBias', 'kappaQuadratic', 'raterKappa', 'auc', 'brier', 'ece', 'macroF1',
   'interval', 'confusionMatrix', 'reliability'
