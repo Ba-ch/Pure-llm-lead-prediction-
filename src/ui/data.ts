@@ -1,3 +1,4 @@
+import { addFormHelp, fieldLabel } from './help';
 /** « Données » tab: import CSV/XLSX/JSONL, choose columns, preview anonymisation. */
 import Papa from 'papaparse';
 import * as XLSX from 'xlsx';
@@ -121,6 +122,11 @@ export function renderData(host: HTMLElement): void {
   const errors = $<HTMLDivElement>('d-errors');
   const count = $<HTMLSpanElement>('d-count');
 
+  addFormHelp(host, {
+    'd-file': 'file', 'd-col-text': 'colText', 'd-col-label': 'colLabel', 'd-col-label2': 'colLabel2',
+    'd-limit': 'limitN', 'd-anon-email': 'emails', 'd-anon-phone': 'phones', 'd-anon-custom': 'customPatterns',
+    'd-syn-cold': 'synCold', 'd-syn-warm': 'synWarm', 'd-syn-hot': 'synHot'
+  });
   anonEmail.checked = state.anon.emails;
   anonPhone.checked = state.anon.phones;
   anonCustom.value = state.anon.customPatterns.join('\n');
@@ -241,7 +247,7 @@ export function renderData(host: HTMLElement): void {
       const counts: Record<ClassName, number> = { cold: 0, warm: 0, hot: 0 };
       for (const r of rows) if (r.label) counts[r.label]++;
       const parts = CLASSES.map(c =>
-        `<div class="metric-card"><div class="label">${c}</div><div class="value">${counts[c]}</div></div>`);
+        `<div class="metric-card"><div class="label">${fieldLabel('classCounts', c)}</div><div class="value">${counts[c]}</div></div>`);
       const warn = CLASSES.filter(c => counts[c] > 0 && counts[c] < 10).map(c =>
         `<div class="status warn">Class "${c}" under-represented (${counts[c]} < 10 examples).</div>`).join('');
       distBody.innerHTML = `<div class="metrics-grid">${parts.join('')}</div>${warn}`;
@@ -255,8 +261,8 @@ export function renderData(host: HTMLElement): void {
     previewBody.innerHTML = first3.map(r =>
       `<details open><summary>Row ${r.id}</summary>
         <div class="kv">
-          <div class="k">before</div><div class="conv-preview">${esc(r.rawText)}</div>
-          <div class="k">after</div><div class="conv-preview">${esc(r.anonymised)}</div>
+          <div class="k">${fieldLabel('textOriginal', 'Before')}</div><div class="conv-preview">${esc(r.rawText)}</div>
+          <div class="k">${fieldLabel('textAnonymised', 'After')}</div><div class="conv-preview">${esc(r.anonymised)}</div>
         </div></details>`).join('');
     preview.style.display = '';
   };

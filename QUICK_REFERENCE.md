@@ -65,7 +65,9 @@ user: Too expensive, goodbye
 |---------|---------|---------|
 | Low threshold | 0-100 (default: 33) | Score < low → cold |
 | High threshold | 0-100 (default: 66) | Score > high → hot |
-| Fusion rule | digit / mostConfident / agreement | How to combine methods |
+| Position bias sample size (N) | 0 to the number of conversations | Compare both letter orders on a random sample |
+| Candidate tokens | 10–20, default 20 | Number requested for the single output token |
+| Fusion rule | digit / highestClassRangeMass / agreement | How to combine methods |
 | A/B/C order | abc / cba | Test for position bias |
 | Custom prompt | (optional) | Test prompt variations |
 
@@ -157,17 +159,17 @@ user: Just looking","cold","cold"
 - Input: Single digit 0-9
 - Scoring: Expected value = Σ(digit × probability) / 9
 - Output: 0-100 score
-- Confidence: Sum probabilities in fixed ranges (0-3, 4-6, 7-9)
+- Class range probability mass sums renormalized probabilities in fixed ranges (0-3, 4-6, 7-9)
 
 **Method 2 (A/B/C class):**
 - Input: Single letter A, B, or C
 - Scoring: Argmax of probabilities
 - Output: One class (cold/warm/hot)
-- Confidence: Highest probability
+- Class range probability mass equals the highest renormalized probability
 
 **Bootstrap CI:**
 - Resamples data 1000 times
-- Gives 95% confidence interval
+- Gives 95% bootstrap interval
 - Wider interval = less stable metric = less trust it
 - With < 30 samples, CIs are very wide
 

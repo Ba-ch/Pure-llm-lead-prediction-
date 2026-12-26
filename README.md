@@ -6,15 +6,15 @@ une conversation `bot:` / `user:`. Deux méthodes sont comparées :
 
 1. **Méthode 1 (référence)** : une note **0-9** demandée en un seul token,
    convertie en score 0-100 par l'espérance sur `top_logprobs`.
-2. **Méthode 2 (contrôle)** : une classe **A/B/C** avec `argmax` et confiance
-   par renormalisation sur les trois lettres.
+2. **Méthode 2 (contrôle)** : une classe **A/B/C** avec `argmax` et probabilité
+   renormalisée de la lettre retenue.
 
 Les deux méthodes sont fusionnées selon une règle configurable
-(méthode de référence, méthode la plus confiante, ou accord requis).
+(méthode de référence, masse de probabilité de la classe la plus élevée, ou accord requis).
 
 L'évaluation (AUC, Brier, ECE, macro-F1, matrice de confusion, fiabilité,
 kappa pondéré) s'affiche dès qu'une colonne `label` est présente, avec des
-intervalles de confiance à 95 % par bootstrap (seed fixée).
+intervalles à 95 % par bootstrap (seed fixée).
 
 ## Installation
 
@@ -101,7 +101,7 @@ puis ré-importé pour ré-évaluer hors ligne.
 
 ## Notes méthodologiques
 
-- Les **seuils UI (33 / 66)** s'appliquent au score 0-100 ; la **confiance** de la
+- Les **seuils UI (33 / 66)** s'appliquent au score 0-100 ; la **masse de probabilité de la classe** de la
   méthode 1 somme les probabilités des chiffres dans les plages fixes **0-3,
   4-6, 7-9**. Les deux peuvent s'écarter si l'utilisateur modifie les seuils.
 - Les seuils ne sont jamais **optimisés sur les données** (33 / 66 en référence).

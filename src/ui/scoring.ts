@@ -1,13 +1,17 @@
+import { addFormHelp, fieldLabel } from './help';
+import { biasSummary, methodDetails } from './methodDetails';
+import { samplePositions } from '../positionBias';
+import { MAX_TOP_LOGPROBS } from '../providers';
 /** « Scoring » tab: run both methods, show progress, cache results. */
 import v1Prompt from '../prompts/v1.txt?raw';
 import abcPrompt from '../prompts/abc.txt?raw';
-import { chatCompletion, validateLlmSettings, type ChatMessage } from '../llm';
+import { chatCompletion, LlmError, validateLlmSettings, type ChatMessage } from '../llm';
 import { cacheGet, cacheKey, cachePut, cacheClear, sha256 } from '../cache';
 import { makeController, runLimited } from '../queue';
-import { abcFromLogprobs, fuse, scoreDigit } from '../scoring';
+import { abcFromLogprobs, fuse, InvalidConversationError, scoreDigit, scoreFromDigits } from '../scoring';
 import type { AbcResult, DigitResult, FusionRule, RowResult, ScoringRunDetails } from '../types';
 import { downloadBlob } from '../csv';
-import { exportResultsCsv, exportResultsJson } from '../resultExport';
+import { downloadDictionary, downloadResultsCsv, exportResultsJson, importResultsJson } from '../resultExport';
 import { state } from './state';
 
 export function renderScoring(host: HTMLElement): void {
@@ -19,20 +23,18 @@ export function renderScoring(host: HTMLElement): void {
         <h3>Prompts and options</h3>
         <div class="grid">
           <div>
-            <label>Class thresholds (score 0-100)</label>
-            <div class="row">
-              <input id="s-low" type="number" min="0" max="100" style="width:70px" />
-              <span style="align-self:center;color:var(--muted)">cold &lt;</span>
-              <input id="s-high" type="number" min="0" max="100" style="width:70px" />
-              <span style="align-self:center;color:var(--muted)">&lt; hot</span>
-            </div>
-            <small style="color:var(--muted)">Confidence ranges (0-3, 4-6, 7-9) may differ from thresholds.</small>
+            <label for="s-low">Lower intent score threshold</label>
+            <input id="s-low" type="number" min="0" max="100" step="any" required />
+          </div>
+          <div>
+            <label for="s-high">Upper intent score threshold</label>
+            <input id="s-high" type="number" min="0" max="100" step="any" required />
           </div>
           <div>
             <label>Fusion rule</label>
             <select id="s-fusion">
               <option value="digit">Reference method (0-9)</option>
-              <option value="mostConfident">Most confident method</option>
+              <option value="highestClassRangeMass">Highest class range probability mass</option>
               <option value="agreement">Agreement required (else review)</option>
             </select>
           </div>
@@ -43,10 +45,15 @@ export function renderScoring(host: HTMLElement): void {
               <option value="cba">C=cold, B=warm, A=hot (bias test)</option>
             </select>
           </div>
+          <div>
+            <label for="s-bias-n">Position bias sample size (N)</label>
+            <input id="s-bias-n" type="number" min="0" step="1" value="0" required />
+            <small>Use 0 to skip the check. Each sampled row may need one extra call.</small>
+          </div>
         </div>
         <details>
           <summary>Custom system prompt (method 0-9)</summary>
-          <label>Leave empty to use v1 prompt. A new prompt creates a new cache version.</label>
+          <label for="s-custom">Method 1 instructions</label>
           <textarea id="s-custom" rows="10" placeholder="System prompt..."></textarea>
         </details>
       </div>
@@ -58,11 +65,10 @@ export function renderScoring(host: HTMLElement): void {
           <button id="s-cancel" class="secondary" disabled>Cancel</button>
           <button id="s-clear-cache" class="secondary">Clear cache</button>
           <button id="s-export-csv" class="secondary">Export detailed CSV</button>
+          <button id="s-dictionary" class="secondary">Data dictionary CSV</button>
           <button id="s-export" class="secondary">Export JSON</button>
-          <label class="shrink" style="margin:0;">
-            <input id="s-import" type="file" accept=".json" style="display:none" />
-            <button id="s-import-btn" class="secondary" type="button">Import JSON</button>
-          </label>
+          <input id="s-import" data-help-key="importResults" type="file" accept=".json" hidden />
+          <button id="s-import-btn" class="secondary" type="button">Import JSON</button>
         </div>
         <label class="checkbox-label">
           <input id="s-include-original" type="checkbox" /> Include original conversation text in exports
@@ -74,6 +80,7 @@ export function renderScoring(host: HTMLElement): void {
         <div id="s-status"></div>
       </div>
 
+      <div id="s-bias"></div>
       <div id="s-sample" class="panel" style="display:none">
         <h3>Detail — first row</h3>
         <div id="s-sample-body"></div>
@@ -95,6 +102,12 @@ export function renderScoring(host: HTMLElement): void {
   const sample = $<HTMLDivElement>('s-sample');
   const sampleBody = $<HTMLDivElement>('s-sample-body');
 
+  const sampleSize = $<HTMLInputElement>('s-bias-n');
+  addFormHelp(host, {
+    's-low': 'low', 's-high': 'high', 's-fusion': 'fusionRule', 's-order': 'order',
+    's-bias-n': 'N', 's-custom': 'customSystem', 's-include-original': 'includeOriginal'
+  });
+  sampleSize.value = String(state.N);
   lowI.value = String(state.thresholds.low);
   highI.value = String(state.thresholds.high);
   fus.value = state.fusionRule;
@@ -105,9 +118,15 @@ export function renderScoring(host: HTMLElement): void {
   $('s-import').onchange = async (ev) => {
     const f = (ev.target as HTMLInputElement).files?.[0];
     if (!f) return;
-    const json = JSON.parse(await f.text()) as RowResult[];
-    state.results = json;
-    status.innerHTML = `<div class="status ok">${json.length} results imported.</div>`;
+    try {
+      state.results = importResultsJson(await f.text());
+      status.textContent = `${state.results.length} results imported.`;
+      showDetails();
+    } catch (error) {
+      status.textContent = (error as Error).message;
+    } finally {
+      (ev.target as HTMLInputElement).value = '';
+    }
   };
   function downloadResults(format: 'csv' | 'json'): void {
     if (!state.results.length) {
@@ -116,11 +135,12 @@ export function renderScoring(host: HTMLElement): void {
     }
     const includeOriginal = $<HTMLInputElement>('s-include-original').checked;
     if (format === 'csv') {
-      downloadBlob('results-detailed.csv', exportResultsCsv(state.results, { includeOriginal }));
+      downloadResultsCsv(state.results, { includeOriginal });
     } else {
       downloadBlob('results.json', exportResultsJson(state.results, includeOriginal), 'application/json');
     }
   }
+  $('s-dictionary').onclick = downloadDictionary;
   $('s-export-csv').onclick = () => downloadResults('csv');
   $('s-export').onclick = () => downloadResults('json');
   $('s-clear-cache').onclick = async () => {
@@ -132,8 +152,18 @@ export function renderScoring(host: HTMLElement): void {
   cancelB.onclick = () => ctrl?.cancel();
 
   runB.onclick = async () => {
-    const low = Math.max(0, Math.min(100, parseInt(lowI.value, 10) || 33));
-    const high = Math.max(low, Math.min(100, parseInt(highI.value, 10) || 66));
+    const low = lowI.valueAsNumber;
+    const high = highI.valueAsNumber;
+    const N = sampleSize.valueAsNumber;
+    if (!lowI.checkValidity() || !highI.checkValidity() || low > high) {
+      status.textContent = 'Choose intent score thresholds from 0 to 100 with the lower threshold at or below the upper threshold.';
+      return;
+    }
+    if (!sampleSize.checkValidity() || N > state.rows.length) {
+      status.textContent = `Choose a whole number from 0 to ${state.rows.length} for the position bias sample size.`;
+      return;
+    }
+    state.N = N;
     state.thresholds = { low, high };
     state.fusionRule = fus.value as FusionRule;
     state.invertAbc = orderSel.value === 'cba';
@@ -163,6 +193,7 @@ export function renderScoring(host: HTMLElement): void {
     ctrl = makeController();
     status.innerHTML = '';
     const total = state.rows.length;
+    const sampled = samplePositions(total, N);
     bar.style.width = '0%'; txt.textContent = `0 / ${total}`;
     const promptDigit = state.customSystem ?? v1Prompt;
     const promptAbc = abcPrompt;
@@ -172,11 +203,14 @@ export function renderScoring(host: HTMLElement): void {
       model: settings.model,
       thresholds: { low, high },
       fusionRule: state.fusionRule,
-      abcOrder: order
+      abcOrder: order, N, top_logprobs: settings.topLogprobs ?? MAX_TOP_LOGPROBS,
+      logprobs: true, max_tokens: 1,
+      temperature: 0
     };
 
-    const tasks: (() => Promise<RowResult>)[] = state.rows.map(r => async () => {
+    const tasks: (() => Promise<RowResult>)[] = state.rows.map((r, index) => async () => {
       const result: RowResult = {
+        status: 'ok',
         id: r.id,
         excerpt: r.anonymised.slice(0, 80).replace(/\s+/g, ' '),
         textAnonymised: r.anonymised,
@@ -185,6 +219,21 @@ export function renderScoring(host: HTMLElement): void {
         label: r.label,
         label2: r.label2
       };
+      async function scoreLetters(letterOrder: 'abc' | 'cba'): Promise<AbcResult> {
+        const key = await cacheKey({
+          text: r.anonymised, model: settings.model, baseUrl: settings.baseUrl, topLogprobs: run.top_logprobs,
+          promptVersion: 'abc', method: 'abc', order: letterOrder
+        });
+        const cached = await cacheGet<AbcResult>(key);
+        if (cached) return cached;
+        const response = await chatCompletion(settings, [
+          { role: 'system', content: buildAbcPrompt(promptAbc, letterOrder) },
+          { role: 'user', content: `<conversation>\n${r.anonymised}\n</conversation>` }
+        ]);
+        const prediction = abcFromLogprobs(response.topLogprobs, letterOrder);
+        await cachePut(key, prediction);
+        return prediction;
+      }
       try {
         // Digit method
         const dk = await cacheKey({
@@ -201,32 +250,30 @@ export function renderScoring(host: HTMLElement): void {
           dResult = scoreDigit(resp.topLogprobs, run.thresholds);
           await cachePut(dk, dResult);
         } else {
-          // Re-apply thresholds (cheap): if thresholds changed, re-compute class/confidence
-          dResult = scoreDigitFromProbs(dResult, run.thresholds);
+          dResult = scoreFromDigits(dResult.probs, run.thresholds);
         }
         result.digit = dResult;
-
-        // ABC method
-        const abcPromptText = buildAbcPrompt(promptAbc, order);
-        const ak = await cacheKey({
-          text: r.anonymised, model: settings.model, baseUrl: settings.baseUrl, topLogprobs: settings.topLogprobs,
-          promptVersion: order === 'abc' ? 'abc' : 'abc-rev', method: 'abc', order
-        });
-        let aResult = await cacheGet<AbcResult>(ak);
-        if (!aResult) {
-          const msgs: ChatMessage[] = [
-            { role: 'system', content: abcPromptText },
-            { role: 'user', content: `<conversation>\n${r.anonymised}\n</conversation>` }
-          ];
-          const resp = await chatCompletion(settings, msgs);
-          aResult = abcFromLogprobs(resp.topLogprobs, order);
-          await cachePut(ak, aResult);
-        }
-        result.abc = aResult;
-
+        result.abc = await scoreLetters(order);
         result.fusion = fuse(result.digit, result.abc, run.fusionRule);
       } catch (e) {
+        result.status = failureStatus(e);
         result.error = (e as Error).message;
+      }
+
+      if (sampled.has(index)) {
+        if (!result.abc || ctrl?.cancelled()) {
+          result.biasStatus = result.status === 'invalid' ? 'invalid' : 'error';
+          result.biasError = result.error ?? 'Position bias check cancelled.';
+        } else {
+          try {
+            const opposite = await scoreLetters(order === 'abc' ? 'cba' : 'abc');
+            result.biasClass = opposite.classPredicted;
+            result.biasStatus = 'ok';
+          } catch (e) {
+            result.biasStatus = failureStatus(e);
+            result.biasError = (e as Error).message;
+          }
+        }
       }
       return result;
     });
@@ -237,70 +284,50 @@ export function renderScoring(host: HTMLElement): void {
     }, ctrl);
 
     state.results = out.filter((r): r is RowResult => !(r instanceof Error));
-    const errCount = state.results.filter(r => r.error).length;
-    console.log('[Scoring] Results saved to state:', state.results.length, 'rows');
-    status.innerHTML = `<div class="status ${errCount ? 'warn' : 'ok'}">
-      Done: ${state.results.length - errCount} success, ${errCount} errors.
+    const invalid = state.results.filter(row => row.status === 'invalid').length;
+    const errors = state.results.filter(row => row.status === 'error').length;
+    status.innerHTML = `<div class="status ${invalid || errors ? 'warn' : 'ok'}">
+      ${state.results.length - invalid - errors} scored, ${invalid} invalid, ${errors} errors.
     </div>`;
     runB.disabled = false; cancelB.disabled = true;
+    showDetails();
+  };
 
-    // Sample view
+  showDetails();
+  function showDetails(): void {
+    $('s-bias').innerHTML = biasSummary(state.results);
     const first = state.results[0];
+    sample.style.display = first ? '' : 'none';
     if (first) {
-      sample.style.display = '';
-      if (first.error) {
+      if (first.status !== 'ok') {
         const message = document.createElement('div');
         message.className = 'status err';
-        message.textContent = first.error;
-        sampleBody.replaceChildren(message);
+        message.textContent = first.error ?? first.status;
+        sampleBody.innerHTML = fieldLabel('error');
+        sampleBody.append(message);
       } else {
-        sampleBody.innerHTML = renderSample(first);
+        sampleBody.innerHTML = `<div class="kv">
+          <div class="k">${fieldLabel('id')}</div><div data-id></div>
+          <div class="k">${fieldLabel('status')}</div><div>${first.status}</div>
+          <div class="k">${fieldLabel('excerpt')}</div><div data-excerpt></div>
+        </div>${methodDetails(first)}`;
+        sampleBody.querySelector('[data-id]')!.textContent = first.id;
         sampleBody.querySelector('[data-excerpt]')!.textContent = first.excerpt;
       }
     }
-  };
+  }
 }
 
-function scoreDigitFromProbs(prev: DigitResult, t: { low: number; high: number }): DigitResult {
-  const cls = prev.score < t.low ? 'cold' : prev.score <= t.high ? 'warm' : 'hot';
-  const range = cls === 'cold' ? [0, 3] : cls === 'warm' ? [4, 6] : [7, 9];
-  let conf = 0;
-  for (let d = range[0]; d <= range[1]; d++) conf += prev.probs[d];
-  return { ...prev, classPredicted: cls, confidence: conf };
+function failureStatus(error: unknown): 'invalid' | 'error' {
+  if (error instanceof InvalidConversationError) return 'invalid';
+  if (error instanceof LlmError && error.kind === 'nologprobs' && !error.status) return 'invalid';
+  return 'error';
 }
 
 function buildAbcPrompt(base: string, order: 'abc' | 'cba'): string {
   if (order === 'abc') return base;
-  return base
-    .replace(/A = cold/g, 'TMP_A = cold')
-    .replace(/C = hot/g, 'A = hot')
-    .replace(/TMP_A = cold/g, 'C = cold')
-    .replace(/Réponds uniquement par une lettre : A, B ou C/g,
-             'Réponds uniquement par une lettre : A, B ou C (A=hot, B=warm, C=cold)');
-}
-
-function renderSample(r: RowResult): string {
-  const d = r.digit!, a = r.abc!, f = r.fusion!;
-  const probsBar = d.probs.map((p, i) =>
-    `<div style="display:inline-block;width:9%;text-align:center;font-size:10px;color:var(--muted)">
-       ${i}<br><div style="height:${Math.max(2, p * 60)}px;background:var(--accent);margin:2px auto;width:10px"></div>
-       ${(p * 100).toFixed(1)}%
-     </div>`).join('');
-  return `
-    <div class="kv">
-      <div class="k">id</div><div>${r.id}</div>
-      <div class="k">extrait</div><div data-excerpt></div>
-      <div class="k">score 0-9 (méthode 1)</div><div>${d.score.toFixed(1)} / 100 — classe
-        <span class="chip ${d.classPredicted}">${d.classPredicted}</span> — conf. ${(d.confidence * 100).toFixed(1)}%</div>
-      <div class="k">chiffre top</div><div>${d.topDigit}</div>
-      <div class="k">probabilités 0-9</div><div style="white-space:nowrap;overflow-x:auto">${probsBar}</div>
-      <div class="k">A/B/C (méthode 2)</div><div>
-        cold=${(a.pCold * 100).toFixed(1)}% warm=${(a.pWarm * 100).toFixed(1)}% hot=${(a.pHot * 100).toFixed(1)}%
-        — <span class="chip ${a.classPredicted}">${a.classPredicted}</span> conf. ${(a.confidence * 100).toFixed(1)}%
-      </div>
-      <div class="k">fusion</div><div>
-        <span class="chip ${f.agree ? 'agree' : 'disagree'}">${f.agree ? 'accord' : 'désaccord'}</span>
-        écart ${f.gap} — finale <span class="chip ${f.finalClass === 'review' ? 'review' : f.finalClass}">${f.finalClass}</span>
-      </div>
-    </div>`;
+  // Keep the same descriptions and instructions, with the hot option first and cold last.
+  return base.replace(/^(A = cold[^]*?)^(B = warm[^]*?)^(C = hot[^]*?)(?=\r?\n\r?\n)/m,
+    (_, cold: string, warm: string, hot: string) =>
+      hot.replace('C = hot', 'A = hot') + '\n' + warm + cold.trimEnd().replace('A = cold', 'C = cold'));
 }

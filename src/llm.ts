@@ -72,7 +72,7 @@ export function validateLlmSettings(settings: LlmSettings): void {
   if (/(?:^|[./])claude(?:[-./]|$)/i.test(settings.model)) {
     throw new LlmError('Anthropic Claude does not expose token log probabilities. Choose another model.', 'nologprobs');
   }
-  const top = settings.topLogprobs ?? MIN_TOP_LOGPROBS;
+  const top = settings.topLogprobs ?? MAX_TOP_LOGPROBS;
   if (!Number.isInteger(top) || top < MIN_TOP_LOGPROBS || top > MAX_TOP_LOGPROBS) {
     throw new LlmError(`Set top_logprobs to a whole number from ${MIN_TOP_LOGPROBS} to ${MAX_TOP_LOGPROBS}.`, 'other');
   }
@@ -193,7 +193,7 @@ async function openAICompletion(
     top_logprobs: count,
     temperature: opts.temperature ?? 0,
     ...(reasoningNone
-      ? { reasoning_effort: 'none', max_completion_tokens: Math.max(cap, 32) }
+      ? { reasoning_effort: 'none', max_completion_tokens: cap }
       : { [isOpenAI(baseUrl) && /^gpt-4\.1(?:-mini|-nano)?$/.test(modelAlias(settings.model)) ? 'max_tokens' : settings.maxTokensParam]: cap })
   };
   const raw = await requestJson<{
@@ -210,12 +210,11 @@ async function vertexCompletion(
   const system = messages.filter(m => m.role === 'system').map(m => ({ text: m.content }));
   const contents = messages.filter(m => m.role !== 'system').map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
   const model = settings.model;
-  const gemini3 = /^gemini-3(?:[.\-]|$)/.test(model);
   const generationConfig = {
     responseLogprobs: true,
     logprobs: count,
     maxOutputTokens: opts.maxTokens ?? 1,
-    ...(!gemini3 ? { temperature: opts.temperature ?? 0 } : {}),
+    temperature: opts.temperature ?? 0,
     ...(/^gemini-2\.5-flash(?:-lite)?(?:$|-(?:001|preview))/.test(model) ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
     ...(/^gemini-3\.5-flash(?:$|-)/.test(model) ? { thinkingConfig: { thinkingLevel: 'MINIMAL' } } : {}),
     ...(/^gemini-3\.8-flash(?:$|-)/.test(model) ? { thinkingConfig: { thinkingLevel: 'LOW' } } : {})
@@ -288,7 +287,7 @@ export async function chatCompletion(
   validateLlmSettings(settings);
   const provider = settings.provider ?? 'openai';
   const baseUrl = connectionBaseUrl(settings);
-  const count = settings.topLogprobs ?? MIN_TOP_LOGPROBS;
+  const count = settings.topLogprobs ?? MAX_TOP_LOGPROBS;
   const adapter = { openai: openAICompletion, vertex_gemini: vertexCompletion, ollama: ollamaCompletion }[provider];
   const { candidates, content, token, finishReason, raw } = await adapter(settings, baseUrl, messages, count, opts, fetchFn);
   if (candidates.length < MIN_TOP_LOGPROBS) {
@@ -298,7 +297,7 @@ export async function chatCompletion(
     const hint = provider === 'vertex_gemini' && /^gemini-3(?:[.\-]|$)/.test(settings.model)
       ? ' Google has deprecated logprobs on Gemini 3.x. Choose a model and endpoint that still return at least 10 candidates.'
       : ' Verify that this model and endpoint support at least 10 candidate token probabilities.';
-    throw new LlmError(`${PROVIDERS[provider].name} returned ${returned} for ${settings.model}.${budget}${hint}`, 'nologprobs');
+    throw new LlmError(`Conversation is invalid. ${PROVIDERS[provider].name} returned ${returned} for ${settings.model}.${budget}${hint}`, 'nologprobs');
   }
   return { provider, model: settings.model, generated_token: token ?? content, top_logprobs: candidates, content, topLogprobs: candidates, raw };
 }

@@ -1,0 +1,181 @@
+import { CLASSES, type RowResult } from '../types';
+import { addFormHelp, columnHeader, fieldLabel } from './help';
+
+const classOptions = CLASSES.map(c => `<option value="${c}">${c}</option>`).join('');
+
+function selectFilter(id: string, label: string, options: string): string {
+  return `<div>
+    <label for="${id}">${label}</label>
+    <select id="${id}"><option value="">All</option>${options}</select>
+  </div>`;
+}
+
+export function mountResultTable(
+  host: HTMLElement, rows: readonly RowResult[],
+  openConversation: (row: RowResult) => void, onFilter: (matches: readonly RowResult[]) => void
+): void {
+  // Keep columns stable even when a page has no sampled conversations.
+  const bias = rows.some(row => row.biasStatus);
+  const fields = [
+    'id', 'excerpt', 'status', 'score', 'digit.classPredicted', 'margin', 'digit.classRangeMass',
+    'pCold', 'pWarm', 'pHot', 'abc.classPredicted', 'abc.classRangeMass', 'agree', 'gap', 'finalClass',
+    'label', 'label2', ...(bias ? ['biasClass', 'biasStatus', 'biasError'] : [])
+  ];
+  host.innerHTML = `
+    <div class="filter-actions">
+      <button type="button" class="secondary" id="r-toggle-filters" aria-controls="r-filters" aria-expanded="true">Hide filters</button>
+      <span id="r-active-filters" role="status"></span>
+      <button type="button" class="secondary" id="r-clear">Clear filters</button>
+    </div>
+    <form id="r-filters" class="result-filters" aria-label="Filter results">
+      <div class="result-search">
+        <label for="r-search">Search results</label>
+        <input id="r-search" type="search" placeholder="Row ID or conversation text" />
+      </div>
+      ${selectFilter('r-status', 'Status', '<option value="ok">Scored</option><option value="invalid">Invalid</option><option value="error">Error</option>')}
+      ${selectFilter('r-final', 'Final class', classOptions + '<option value="review">Review</option>')}
+      ${selectFilter('r-label', 'Human label', classOptions + '<option value="none">Unlabeled</option>')}
+      ${selectFilter('r-agree', 'Methods', '<option value="yes">Agree</option><option value="no">Disagree</option>')}
+      ${selectFilter('r-digit', 'Method 1 class', classOptions)}
+      ${selectFilter('r-abc', 'Method 2 class', classOptions)}
+      <div class="score-range">
+        <label>Min score<input id="r-min" type="number" placeholder="0" min="0" max="100" step="any" /></label>
+        <label>Max score<input id="r-max" type="number" placeholder="100" min="0" max="100" step="any" /></label>
+      </div>
+    </form>
+    <small>Filters apply to the table and both CSV downloads across all pages. Charts and evaluation cover the full run.</small>
+    <nav class="result-navigation" aria-label="Results pages">
+      <span id="r-range" role="status"></span>
+      <label for="r-size">Rows per page</label>
+      <select id="r-size"><option>10</option><option selected>25</option><option>50</option><option>100</option></select>
+      <button id="r-first" class="secondary" aria-label="First page">«</button>
+      <button id="r-prev" class="secondary">Previous</button>
+      <span id="r-page" aria-live="polite"></span>
+      <button id="r-next" class="secondary">Next</button>
+      <button id="r-last" class="secondary" aria-label="Last page">»</button>
+    </nav>
+    <div class="table-wrap" id="r-table">
+      <table aria-label="Conversation results">
+        <thead><tr>${fields.map(columnHeader).join('')}</tr></thead><tbody></tbody>
+      </table>
+    </div>`;
+  addFormHelp(host, {
+    'r-search': 'resultSearch', 'r-status': 'status', 'r-final': 'finalClass', 'r-label': 'label',
+    'r-agree': 'agree', 'r-digit': 'digit.classPredicted', 'r-abc': 'abc.classPredicted',
+    'r-min': 'minScore', 'r-max': 'maxScore', 'r-size': 'pageSize'
+  });
+
+  const form = host.querySelector('form')!;
+  const table = host.querySelector<HTMLElement>('#r-table')!;
+  const body = table.querySelector('tbody')!;
+  const input = (id: string) => host.querySelector<HTMLInputElement>('#r-' + id)!;
+  const select = (id: string) => host.querySelector<HTMLSelectElement>('#r-' + id)!;
+  const button = (id: string) => host.querySelector<HTMLButtonElement>('#r-' + id)!;
+  const size = select('size');
+  const toggle = button('toggle-filters');
+  const activeFilters = host.querySelector('#r-active-filters')!;
+  const controls = Array.from(form.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input, select'));
+  let matches = rows;
+  let page = 1;
+  let visible: readonly RowResult[] = [];
+
+  function showPage(requested: number): void {
+    const limit = Number(size.value);
+    const pages = Math.ceil(matches.length / limit);
+    page = Math.max(1, Math.min(requested, pages));
+    const start = (page - 1) * limit;
+    visible = matches.slice(start, start + limit);
+    body.innerHTML = renderRows(visible, bias, fields.length);
+    table.scrollTop = 0;
+    table.hidden = !visible.length;
+    host.querySelector('#r-page')!.textContent = pages ? `Page ${page} of ${pages}` : 'No pages';
+    host.querySelector('#r-range')!.textContent = matches.length
+      ? `${start + 1}–${start + visible.length} of ${matches.length} matching rows (${rows.length} total)`
+      : 'No results match these filters.';
+    button('first').disabled = button('prev').disabled = page === 1;
+    button('last').disabled = button('next').disabled = page >= pages;
+  }
+
+  function applyFilters(): void {
+    const query = input('search').value.trim().toLowerCase();
+    const min = input('min').valueAsNumber, max = input('max').valueAsNumber;
+    const status = select('status').value, finalClass = select('final').value;
+    const label = select('label').value, agree = select('agree').value;
+    const digit = select('digit').value, abc = select('abc').value;
+    const activeCount = controls.filter(control => control.value.trim() || control.validity.badInput).length;
+    activeFilters.textContent = activeCount ? `${activeCount} active filter${activeCount === 1 ? '' : 's'}` : '';
+    button('clear').disabled = activeCount === 0;
+    const invalidRange = !form.checkValidity() || min > max;
+    matches = invalidRange ? [] : rows.filter(row => {
+      if (status && row.status !== status) return false;
+      if (label && (row.label ?? 'none') !== label) return false;
+      if (finalClass && row.fusion?.finalClass !== finalClass) return false;
+      if (agree && row.fusion?.agree !== (agree === 'yes')) return false;
+      if (digit && row.digit?.classPredicted !== digit) return false;
+      if (abc && row.abc?.classPredicted !== abc) return false;
+      if (Number.isFinite(min) && (!row.digit || row.digit.score < min)) return false;
+      if (Number.isFinite(max) && (!row.digit || row.digit.score > max)) return false;
+      return !query || row.id.toLowerCase().includes(query) || row.excerpt.toLowerCase().includes(query)
+        || row.textAnonymised.toLowerCase().includes(query);
+    });
+    showPage(1);
+    if (invalidRange) host.querySelector('#r-range')!.textContent = 'Use scores from 0 to 100 with the minimum at or below the maximum.';
+    onFilter(matches);
+  }
+
+  toggle.onclick = () => {
+    form.hidden = !form.hidden;
+    toggle.setAttribute('aria-expanded', String(!form.hidden));
+    toggle.textContent = form.hidden ? 'Show filters' : 'Hide filters';
+  };
+  form.onsubmit = event => event.preventDefault();
+  form.oninput = event => { if (event.target instanceof HTMLInputElement) applyFilters(); };
+  form.onchange = event => { if (event.target instanceof HTMLSelectElement) applyFilters(); };
+  button('clear').onclick = () => { form.reset(); applyFilters(); };
+  size.onchange = () => showPage(1);
+  button('first').onclick = () => showPage(1);
+  button('prev').onclick = () => showPage(page - 1);
+  button('next').onclick = () => showPage(page + 1);
+  button('last').onclick = () => showPage(Math.ceil(matches.length / Number(size.value)));
+  body.onclick = event => {
+    if (!(event.target instanceof Element)) return;
+    const trigger = event.target.closest<HTMLButtonElement>('button[data-conversation]');
+    if (!trigger) return;
+    const row = visible[Number(trigger.dataset.conversation)];
+    if (row) openConversation(row);
+  };
+  applyFilters();
+}
+
+function renderRows(results: readonly RowResult[], bias: boolean, columnCount: number): string {
+  return results.map((r, index) => {
+    const id = esc(r.id);
+    const conversation = `<td>
+      <div class="excerpt">${esc(r.excerpt ?? '')}</div>
+      <button type="button" class="conversation-button" data-conversation="${index}" aria-haspopup="dialog" aria-label="View conversation for row ${id}">View conversation</button>
+    </td>`;
+    const start = `<tr><td>${id}</td>${conversation}<td>${esc(r.status)}</td>`;
+    if (r.status !== 'ok') return `${start}<td colspan="${columnCount - 3}" class="status err">${fieldLabel('error')} ${esc(r.error ?? '')}</td></tr>`;
+    const d = r.digit!, a = r.abc!, f = r.fusion!;
+    return `${start}
+      <td class="num">${d.score.toFixed(1)}</td>
+      <td><span class="chip ${d.classPredicted}">${d.classPredicted}</span></td>
+      <td class="num">${d.margin.toFixed(4)}</td>
+      <td class="num">${(d.classRangeMass * 100).toFixed(1)}%</td>
+      <td class="num">${(a.pCold * 100).toFixed(0)}%</td>
+      <td class="num">${(a.pWarm * 100).toFixed(0)}%</td>
+      <td class="num">${(a.pHot * 100).toFixed(0)}%</td>
+      <td><span class="chip ${a.classPredicted}">${a.classPredicted}</span></td>
+      <td class="num">${(a.classRangeMass * 100).toFixed(1)}%</td>
+      <td><span class="chip ${f.agree ? 'agree' : 'disagree'}">${f.agree ? 'yes' : 'no'}</span></td>
+      <td class="num">${f.gap}</td>
+      <td><span class="chip ${f.finalClass === 'review' ? 'review' : f.finalClass}">${f.finalClass}</span></td>
+      <td>${r.label ?? ''}</td><td>${r.label2 ?? ''}</td>
+      ${bias ? `<td>${r.biasClass ?? ''}</td><td>${r.biasStatus ?? ''}</td><td>${esc(r.biasError ?? '')}</td>` : ''}
+    </tr>`;
+  }).join('');
+}
+
+function esc(s: string): string {
+  return s.replace(/[<>&"]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;'}[c] as string));
+}

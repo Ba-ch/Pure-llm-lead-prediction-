@@ -1,6 +1,7 @@
 import Papa from 'papaparse';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { __setFakeDbForTests } from '../src/cache';
+import { positionBias, samplePositions } from '../src/positionBias';
 import { downloadBlob } from '../src/csv';
 import { exportResultsCsv, exportResultsJson } from '../src/resultExport';
 import type { RowResult } from '../src/types';
@@ -71,32 +72,173 @@ describe('detailed scoring results', () => {
 
     host.querySelector<HTMLInputElement>('#s-include-original')!.checked = true;
     download.click();
-    const second = readCsv(vi.mocked(downloadBlob).mock.calls[1][1])[0];
+    expect(vi.mocked(downloadBlob).mock.calls[1][0]).toBe('data-dictionary.csv');
+    expect(readCsv(vi.mocked(downloadBlob).mock.calls[1][1]).map(row => row.name)).toContain('margin');
+    const second = readCsv(vi.mocked(downloadBlob).mock.calls[2][1])[0];
     expect(second.conversation_original).toBe(originalText);
-    expect(JSON.parse(exportResultsJson(state.results, false))[0]).not.toHaveProperty('textOriginal');
-    expect(JSON.parse(exportResultsJson(state.results, true))[0].textOriginal).toBe(originalText);
+    expect(JSON.parse(exportResultsJson(state.results, false)).results[0]).not.toHaveProperty('textOriginal');
+    expect(JSON.parse(exportResultsJson(state.results, true)).results[0].textOriginal).toBe(originalText);
+    expect(fetch).toHaveBeenCalledTimes(2);
+
+    // Reuse the same model responses with a new upper threshold at the exact intent score.
+    const score = state.results[0].digit!.score;
+    host.querySelector<HTMLInputElement>('#s-high')!.value = String(score);
+    host.querySelector<HTMLButtonElement>('#s-run')!.click();
+    await vi.waitFor(() => expect(state.results[0].run?.thresholds.high).toBe(score));
+    expect(state.results[0].digit).toMatchObject({ classPredicted: 'warm', margin: 0 });
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
+  it('continues after invalid conversations and compares only valid reversed pairs', async () => {
+    __setFakeDbForTests({
+      get: async () => undefined, put: async () => {}, clear: async () => {}
+    });
+    const responses = ['X', '3', 'X', '7', 'C', 'A', '8', 'C', 'X'];
+    const fetch = vi.fn(async () => {
+      const token = responses.shift();
+      const top_logprobs = Array.from({ length: 10 }, (_, i) => ({ token: i ? 'unused' + i : token, logprob: -i }));
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: token }, logprobs: { content: [{ token, top_logprobs }] } }]
+      }));
+    });
+    vi.stubGlobal('fetch', fetch);
+    state.connection = { ...state.connection, settings: { ...state.connection.settings,
+      concurrency: 1, baseUrl: 'https://model.example.test/v1', model: 'test-model' } };
+    state.rows = ['1', '2', '3', '4'].map(id => ({ id, rawText: id, anonymised: id }));
+    const host = document.createElement('div');
+    renderScoring(host);
+    host.querySelector<HTMLInputElement>('#s-bias-n')!.value = '4';
+    host.querySelector<HTMLButtonElement>('#s-run')!.click();
+    await vi.waitFor(() => expect(state.results).toHaveLength(4));
+    expect(state.results.map(r => r.status)).toEqual(['invalid', 'invalid', 'ok', 'ok']);
+    expect(state.results[0].error).toMatch(/invalid.*no digit/);
+    expect(state.results[1].error).toMatch(/invalid.*no letter A\/B\/C/);
+    expect(state.results[2].biasClass).toBe('hot');
+    expect(state.results[3].biasStatus).toBe('invalid');
+    expect(positionBias(state.results)).toEqual({ sampleCount: 4, pairCount: 1, agreementRate: 1, kappaQuadratic: null });
+    expect(readCsv(exportResultsCsv(state.results)).map(r => r.status)).toEqual(['invalid', 'invalid', 'ok', 'ok']);
+    const requests = vi.mocked(globalThis.fetch).mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
+    for (const body of requests) expect(body).toMatchObject({ temperature: 0, max_tokens: 1, logprobs: true, top_logprobs: 20 });
+    expect(requests[4].messages[0].content).toMatch(/A = cold[^]*B = warm[^]*C = hot/);
+    expect(requests[5].messages[0].content).toMatch(/A = hot[^]*B = warm[^]*C = cold/);
+    expect(host.querySelector('#s-bias')?.textContent).toContain('100.0%');
+  });
+
+  it('samples exactly N distinct rows without replacement', () => {
+    expect(samplePositions(8, 0).size).toBe(0);
+    const sample = samplePositions(8, 3);
+    expect(sample.size).toBe(3);
+    expect([...sample].every(i => i >= 0 && i < 8)).toBe(true);
+    expect(() => samplePositions(8, 9)).toThrow();
+  });
+
   it('preserves older JSON rows and treats spreadsheet formulas in original text as literal text', () => {
-    const row: RowResult = { id: '1', excerpt: 'Old result', textAnonymised: scoredText, error: 'Unavailable' };
+    const row: RowResult = { status: 'error', id: '1', excerpt: 'Old result', textAnonymised: scoredText, error: 'Unavailable' };
     expect(readCsv(exportResultsCsv([row], { includeOriginal: true }))[0]).toMatchObject({
       conversation_as_scored: scoredText, conversation_original: '', digit_expectation: '', error: 'Unavailable'
     });
     const textOriginal = '=1+1\nUser: Hello';
     const newerRow = { ...row, textOriginal };
     expect(readCsv(exportResultsCsv([newerRow], { includeOriginal: true }))[0].conversation_original).toBe(`'${textOriginal}`);
-    expect(JSON.parse(exportResultsJson([newerRow], true))[0].textOriginal).toBe(textOriginal);
+    expect(JSON.parse(exportResultsJson([newerRow], true)).results[0].textOriginal).toBe(textOriginal);
+  });
+
+  it('paginates filtered results, opens the correct row and exports matches across pages', () => {
+    const rows: RowResult[] = Array.from({ length: 28 }, (_, i) => ({
+      id: String(i + 1), status: 'ok', excerpt: 'Preview',
+      textAnonymised: 'user : ' + (i % 2 === 0 ? 'Request a QUOTE ' : 'Other ') + (i + 1),
+      digit: { score: 50, expectation: 4.5, topDigit: 4, probs: [0,0,0,0,0.5,0.5,0,0,0,0],
+        margin: 0.97, classPredicted: 'warm', classRangeMass: 1, classProbs: { cold: 0, warm: 1, hot: 0 } },
+      abc: { pCold: 0, pWarm: 0, pHot: 1, classPredicted: 'hot', classRangeMass: 1 },
+      fusion: { agree: false, gap: 1, finalClass: 'review' }
+    }));
+    rows.push({ id: '29', status: 'invalid', excerpt: '', textAnonymised: 'user : missing', error: 'No digit', biasStatus: 'invalid' });
+    state.results = rows;
+    const host = document.createElement('div');
+    renderResults(host);
+    const button = (id: string) => host.querySelector<HTMLButtonElement>('#r-' + id)!;
+    const change = (id: string, value: string) => {
+      const control = host.querySelector<HTMLInputElement | HTMLSelectElement>('#r-' + id)!;
+      control.value = value;
+      control.dispatchEvent(new Event(control instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
+    };
+    const ids = () => Array.from(host.querySelectorAll('#r-table tbody td:first-child'), cell => cell.textContent);
+    expect(ids()).toHaveLength(25);
+    expect(button('prev').disabled).toBe(true);
+    expect(host.querySelector('#r-table [data-field="biasClass"]')).not.toBeNull();
+    button('last').click();
+    expect(ids()).toEqual(['26', '27', '28', '29']);
+    expect(button('next').disabled).toBe(true);
+    change('size', '10');
+    expect(ids()[0]).toBe('1');
+    change('status', 'ok');
+    change('digit', 'warm');
+    change('abc', 'hot');
+    change('final', 'review');
+    change('agree', 'no');
+    change('label', 'none');
+    change('min', '50');
+    change('max', '50');
+    change('search', 'quote');
+    expect(ids()).toHaveLength(10);
+    button('next').click();
+    const toggle = button('toggle-filters');
+    const form = host.querySelector<HTMLFormElement>('#r-filters')!;
+    expect(toggle.getAttribute('aria-controls')).toBe(form.id);
+    expect(toggle.textContent).toBe('Hide filters');
+    toggle.click();
+    expect(form.hidden).toBe(true);
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(toggle.textContent).toBe('Show filters');
+    expect(host.querySelector('#r-active-filters')?.textContent).toBe('9 active filters');
+    expect(ids()).toEqual(['21', '23', '25', '27']);
+    expect(host.querySelector('#r-page')?.textContent).toBe('Page 2 of 2');
+    const dialog = host.querySelector<HTMLDialogElement>('#r-conversation')!;
+    dialog.showModal = vi.fn();
+    host.querySelector<HTMLButtonElement>('[data-conversation]')!.click();
+    expect(dialog.querySelector('#r-conversation-title')?.textContent).toBe('Conversation for row 21');
+    expect(dialog.querySelector('li p')?.textContent).toBe('Request a QUOTE 21');
+    button('download').click();
+    button('download-details').click();
+    for (const index of [0, 2]) {
+      const exported = readCsv(vi.mocked(downloadBlob).mock.calls[index][1]);
+      expect(exported.map(r => r.id)).toEqual(Array.from({ length: 14 }, (_, i) => String(2*i + 1)));
+    }
+    toggle.click();
+    expect(form.hidden).toBe(false);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(host.querySelector<HTMLInputElement>('#r-search')?.value).toBe('quote');
+    expect(ids()).toEqual(['21', '23', '25', '27']);
+    change('min', '55');
+    expect(host.querySelector('#r-range')?.textContent).toContain('minimum');
+    expect(button('download').disabled).toBe(true);
+    change('min', '50');
+    change('agree', 'yes');
+    expect(ids()).toHaveLength(0);
+    expect(host.querySelector('#r-range')?.textContent).toContain('No results');
+    toggle.click();
+    button('clear').click();
+    expect(form.hidden).toBe(true);
+    expect(host.querySelector('#r-active-filters')?.textContent).toBe('');
+    expect(button('clear').disabled).toBe(true);
+    toggle.click();
+    expect(ids()).toHaveLength(10);
+    expect(button('download').disabled).toBe(false);
+    change('status', 'invalid');
+    expect(ids()).toEqual(['29']);
+    change('agree', 'no');
+    expect(ids()).toHaveLength(0);
+    expect(state.results).toHaveLength(29);
   });
 
   it('opens the selected transcript from the Results table even for a failed row', () => {
     const row: RowResult = {
-      id: '1', excerpt: 'Quote request', textAnonymised: scoredText, textOriginal: originalText,
-      digit: { score: 60, expectation: 5.4, topDigit: 5, probs: Array(10).fill(0.1), classPredicted: 'warm', confidence: 0.5 },
-      abc: { pCold: 0.1, pWarm: 0.8, pHot: 0.1, classPredicted: 'warm', confidence: 0.8 },
+      status: 'ok', id: '1', excerpt: 'Quote request', textAnonymised: scoredText, textOriginal: originalText,
+      digit: { margin: 0.3, classProbs: { cold: 0.2, warm: 0.5, hot: 0.3 }, score: 60, expectation: 5.4, topDigit: 5, probs: Array(10).fill(0.1), classPredicted: 'warm', classRangeMass: 0.5 },
+      abc: { pCold: 0.1, pWarm: 0.8, pHot: 0.1, classPredicted: 'warm', classRangeMass: 0.8 },
       fusion: { agree: true, gap: 0, finalClass: 'warm' }
     };
-    state.results = [row, { id: '2', excerpt: 'Provider error', textAnonymised: 'user : <img src=x> Retry me', error: 'Unavailable' }];
+    state.results = [row, { status: 'error', id: '2', excerpt: 'Provider error', textAnonymised: 'user : <img src=x> Retry me', error: 'Unavailable' }];
     const host = document.createElement('div');
     renderResults(host);
     const dialog = host.querySelector<HTMLDialogElement>('#r-conversation')!;

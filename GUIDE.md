@@ -49,7 +49,7 @@ The app opens at **http://localhost:5173**
 
 ### 5. View results (Results tab)
 
-- See the **results table** with scores, predictions, and confidences
+- See the **results table** with intent scores, predictions, and class range probability mass
 - Review **score histograms** and **class distribution**
 - If labels were provided, see **evaluation metrics** (AUC, macro-F1, confusion matrices, etc.)
 
@@ -165,16 +165,18 @@ Both methods are run on **every conversation**, and their results are **compared
   - 33 ≤ score ≤ 66 → warm
   - Score > 66 → hot
 
-  *Note:* The confidence in Method 1 uses fixed digit ranges (0-3, 4-6, 7-9) which may differ from thresholds.
+  *Note:* The class range probability mass in Method 1 uses fixed digit ranges (0-3, 4-6, 7-9) which may differ from thresholds.
 
 - **Fusion rule**: How to combine both methods
   - **Reference method**: Use Method 1 (0-9) only
-  - **Most confident**: Use whichever method has highest confidence
+  - **Highest class range probability mass** selects the method with the larger value. Method 1 wins ties.
   - **Agreement required**: Both methods must agree; otherwise mark as "review"
 
 - **A/B/C order**: 
   - `abc` (default): A=cold, B=warm, C=hot
   - `cba` (bias test): C=cold, B=warm, A=hot (reverses positions to test position bias)
+
+- **Position bias sample size (N)** selects a random sample without replacement. Each sampled conversation with a prediction is also evaluated in the other order. Set N to zero to skip this check. The agreement rate and quadratic weighted Cohen’s kappa use only successful pairs.
 
 - **Custom system prompt** (advanced):
   - Leave empty to use the built-in Method 1 prompt
@@ -187,7 +189,9 @@ Both methods are run on **every conversation**, and their results are **compared
 - Can cancel any time with **"Cancel"** button
 
 **Export / Import:**
-- **Export JSON**: Save results as `results.json` for backup or offline re-evaluation
+- **Export JSON** saves `results`, `positionBias` and `dataDictionary` together. Import also accepts earlier arrays of results.
+- **Export detailed CSV** includes the conversation as scored and the calculations. Original text is optional. CSV downloads include a separate `data-dictionary.csv`. If the browser blocks a second download, select **Data dictionary CSV**.
+- Focus or hover over the **i** beside a field for help. Escape dismisses the explanation.
 - **Import JSON**: Load previously saved results
 - **Clear cache**: Delete IndexedDB cache to force re-evaluation
 
@@ -195,12 +199,18 @@ Both methods are run on **every conversation**, and their results are **compared
 
 ### Step 4: Results Tab
 
+Use the small **i** in each table heading to read the column definition. Search by row ID or conversation text, then combine status, final class, human label, method agreement, method predictions and intent score limits. **Hide filters** collapses the controls while keeping your filters and current page. **Show filters** brings them back. **Clear filters** restores all rows even when the controls are hidden.
+
+Choose 10, 25, 50 or 100 rows per page. Both Results CSV downloads include all matching rows across pages. Charts and evaluation metrics use the full run.
+
 **What it shows (always):**
 
 - **Results table**: One row per conversation with:
-  - `score`: 0-100 score from Method 1
-  - `class`: Predicted class (cold/warm/hot)
-  - `confidence`: Confidence in that prediction
+  - `score`: 0-100 intent score from Method 1
+  - `class_digit`: Threshold classification (cold/warm/hot)
+  - `class_range_mass_digit` and `class_range_mass_abc` show class range probability mass for each method.
+  - `margin` shows the normalized decision margin. Values near zero indicate a decision close to a threshold.
+  - `status` records success, an invalid conversation or a processing error. Open **View conversation** to inspect the transcript and calculations.
   - `p_cold`, `p_warm`, `p_hot`: Probabilities from Method 2 (A/B/C)
   - `agreement`: Whether both methods agree
   - `gap`: Class difference between methods (0=same, 1=adjacent, 2=far)
@@ -213,7 +223,7 @@ Both methods are run on **every conversation**, and their results are **compared
 
 **What it shows (if labels provided):**
 
-- **Evaluation metrics** (with 95% bootstrap confidence intervals):
+- **Evaluation metrics** (with 95% bootstrap intervals):
   - **AUC**: Binary classification (hot vs non-hot)
   - **Brier score**: Probabilistic calibration error
   - **ECE** (Expected Calibration Error): Are predicted probabilities accurate?
@@ -236,7 +246,7 @@ Both methods are run on **every conversation**, and their results are **compared
   - X-axis: Predicted probability
   - Y-axis: Observed frequency of "hot" label
   - Perfect model is a straight line from (0,0) to (1,1)
-  - If curve is below the line, model is too confident
+  - If curve is below the line, the model overestimates the hot rate
 
 - **Inter-rater agreement** (if label_2 provided):
   - Weighted Cohen's kappa (quadratic): Ordinal agreement metric (0-1)
@@ -294,7 +304,7 @@ user: Yes, I called from [PHONE]. I want to buy.
 - LLM picks A, B, or C
 - Probability = sum of log probabilities renormalized
 - Class = argmax (A=cold, B=warm, C=hot)
-- Confidence = highest probability
+- Class range probability mass equals the highest renormalized probability
 
 ### Metrics Explained
 
@@ -333,8 +343,8 @@ user: Yes, I called from [PHONE]. I want to buy.
 **Reliability Diagram:**
 - Plots predicted probability vs observed frequency
 - Perfect model: straight diagonal line
-- If dots are above line: model is **under-confident** (too pessimistic)
-- If dots are below line: model is **over-confident** (too optimistic)
+- If dots are above line: the observed hot rate exceeds the prediction
+- If dots are below line: the observed hot rate is below the prediction
 
 **Cohen's Kappa (Quadratic):**
 - Measures inter-rater agreement beyond chance
@@ -428,7 +438,7 @@ user: Yes, I called from [PHONE]. I want to buy.
 
 **Symptoms:**
 - Scores are all 0, all 100, or all the same
-- Confidence values are strange
+- Unexpected class range probability mass
 - Confusion matrix doesn't make sense
 
 **Common causes:**
@@ -519,11 +529,11 @@ Unknown labels: label row 5: "uncertain", label row 10: "maybe"
 - Comparison: Can check if both methods agree
 
 By running both and comparing, you get:
-- Robustness: If both agree, more confident
+- Check whether both methods agree
 - Validation: If they disagree, something interesting might be happening
 - Flexibility: Choose which method works best for your use case
 
-### Why bootstrap confidence intervals?
+### Why bootstrap intervals?
 
 Traditional metrics assume infinite samples. With small datasets (< 100 rows), small changes in data cause big changes in metrics.
 

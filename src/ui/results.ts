@@ -5,9 +5,11 @@ import { accuracy, auc, brier, confusionMatrix, ece, kappaQuadratic, macroF1, ra
 import type { ClassName, FusionRule, RowResult } from '../types';
 import { CLASSES } from '../types';
 import { fuse } from '../scoring';
-import { downloadBlob } from '../csv';
+import { addFormHelp, columnHeader, fieldLabel } from './help';
+import { mountResultTable } from './resultTable';
+import { biasSummary, methodDetails } from './methodDetails';
 import { parseConversation } from '../parse';
-import { exportResultsCsv } from '../resultExport';
+import { downloadDictionary, downloadResultsCsv } from '../resultExport';
 import { state } from './state';
 
 Chart.register(...registerables);
@@ -39,24 +41,26 @@ export function renderResults(host: HTMLElement): void {
         </div>
       </div>
 
+      ${biasSummary(state.results)}
       <div class="panel">
         <h3>Results table</h3>
         <div class="row">
           <button id="r-download">Download CSV</button>
           <button id="r-download-details" class="secondary">Download detailed CSV</button>
+          <button id="r-dictionary" class="secondary">Data dictionary CSV</button>
           <span id="r-count" class="shrink" style="align-self:center;color:var(--muted)"></span>
         </div>
         <label class="checkbox-label">
           <input id="r-include-original" type="checkbox" /> Include original conversation text in the detailed CSV
         </label>
-        <div class="table-wrap" id="r-table"></div>
+        <div id="r-browser"></div>
       </div>
 
       <div class="panel">
         <h3>Distributions</h3>
         <div class="grid">
-          <div><div class="chart-wrap"><canvas id="r-hist"></canvas></div></div>
-          <div><div class="chart-wrap"><canvas id="r-classes"></canvas></div></div>
+          <div>${fieldLabel('histogram')}<div class="chart-wrap"><canvas id="r-hist"></canvas></div></div>
+          <div>${fieldLabel('classCounts')}<div class="chart-wrap"><canvas id="r-classes"></canvas></div></div>
         </div>
       </div>
 
@@ -66,39 +70,38 @@ export function renderResults(host: HTMLElement): void {
           <h3 id="r-conversation-title"></h3>
           <form method="dialog"><button class="secondary" autofocus>Close</button></form>
         </div>
-        <h4>Conversation as scored</h4>
+        <h4>${fieldLabel('textAnonymised')}</h4>
         <div id="r-conversation-body"></div>
         <details id="r-conversation-original" hidden>
-          <summary>Original conversation</summary>
+          <summary>${fieldLabel('textOriginal')}</summary>
           <pre></pre>
         </details>
+        <div id="r-calculation"></div>
       </dialog>
     </section>
   `;
 
   const $ = <T extends HTMLElement>(id: string) => host.querySelector('#' + id) as T;
   const rows = state.results;
-  const results = rows.filter(r => !r.error);
+  addFormHelp(host, { 'r-include-original': 'includeOriginal' });
+  const results = rows.filter(r => r.status === 'ok');
+  const invalid = rows.filter(r => r.status === 'invalid').length;
   const count = $<HTMLSpanElement>('r-count');
-  count.textContent = `${results.length} scored, ${state.results.length - results.length} errors`;
+  count.textContent = `${results.length} scored, ${invalid} invalid, ${rows.length - results.length - invalid} errors`;
 
-  // Table
-  const table = $<HTMLDivElement>('r-table');
-  table.innerHTML = renderTable(rows);
-  table.onclick = event => {
-    if (!(event.target instanceof Element)) return;
-    const button = event.target.closest<HTMLButtonElement>('button[data-conversation]');
-    if (!button) return;
-    const row = rows[Number(button.dataset.conversation)];
-    if (row) showConversation($<HTMLDialogElement>('r-conversation'), row);
-  };
-
-  // Download
-  $('r-download').onclick = () => downloadBlob('results.csv', exportResultsCsv(rows));
-  $('r-download-details').onclick = () => {
-    const includeOriginal = $<HTMLInputElement>('r-include-original').checked;
-    downloadBlob('results-detailed.csv', exportResultsCsv(rows, { includeOriginal }));
-  };
+  const download = $<HTMLButtonElement>('r-download');
+  const detailed = $<HTMLButtonElement>('r-download-details');
+  $('r-dictionary').onclick = downloadDictionary;
+  mountResultTable($('r-browser'), rows,
+    row => showConversation($<HTMLDialogElement>('r-conversation'), row),
+    matches => {
+      download.disabled = detailed.disabled = matches.length === 0;
+      download.onclick = () => downloadResultsCsv(matches);
+      detailed.onclick = () => downloadResultsCsv(matches, {
+        includeOriginal: $<HTMLInputElement>('r-include-original').checked
+      });
+    }
+  );
 
   try {
     console.log('[Results] Starting chart rendering');
@@ -117,9 +120,9 @@ export function renderResults(host: HTMLElement): void {
         type: 'bar',
         data: {
           labels: bins.map((_, i) => `${i*10}-${i*10+10}`),
-          datasets: [{ label: 'Scores 0-100', data: bins, backgroundColor: '#58a6ff' }]
+          datasets: [{ label: 'Intent scores 0–100', data: bins, backgroundColor: '#58a6ff' }]
         },
-        options: { responsive: true, maintainAspectRatio: false, plugins: { title: { display: true, text: 'Score histogram' } } }
+        options: { responsive: true, maintainAspectRatio: false }
       });
     }
 
@@ -142,7 +145,7 @@ export function renderResults(host: HTMLElement): void {
             { label: 'Method 2 (A/B/C)', data: CLASSES.map(c => countsAbc[c]), backgroundColor: '#e3b341' }
           ]
         },
-        options: { responsive: true, maintainAspectRatio: false, plugins: { title: { display: true, text: 'Predicted classes' } } }
+        options: { responsive: true, maintainAspectRatio: false }
       });
     }
   } catch (err) {
@@ -172,40 +175,6 @@ export function renderResults(host: HTMLElement): void {
   }
 }
 
-function renderTable(results: readonly RowResult[]): string {
-  const head = `<table><thead><tr>
-    <th>id</th><th>Conversation</th>
-    <th class="num">score</th><th>class</th><th class="num">conf.</th>
-    <th class="num">p_cold</th><th class="num">p_warm</th><th class="num">p_hot</th>
-    <th>A/B/C</th><th>agree</th><th class="num">gap</th><th>final</th><th>label</th>
-  </tr></thead><tbody>`;
-  const rows = results.map((r, index) => {
-    const id = esc(r.id);
-    const conversation = `<td>
-      <div class="excerpt">${esc(r.excerpt ?? '')}</div>
-      <button type="button" class="conversation-button" data-conversation="${index}" aria-haspopup="dialog" aria-label="View conversation for row ${id}">View conversation</button>
-    </td>`;
-    if (r.error) return `<tr><td>${id}</td>${conversation}<td colspan="11" class="status err">${esc(r.error)}</td></tr>`;
-    const d = r.digit!, a = r.abc!, f = r.fusion!;
-    return `<tr>
-      <td>${id}</td>
-      ${conversation}
-      <td class="num">${d.score.toFixed(1)}</td>
-      <td><span class="chip ${d.classPredicted}">${d.classPredicted}</span></td>
-      <td class="num">${(d.confidence * 100).toFixed(0)}%</td>
-      <td class="num">${(a.pCold * 100).toFixed(0)}%</td>
-      <td class="num">${(a.pWarm * 100).toFixed(0)}%</td>
-      <td class="num">${(a.pHot * 100).toFixed(0)}%</td>
-      <td><span class="chip ${a.classPredicted}">${a.classPredicted}</span></td>
-      <td><span class="chip ${f.agree ? 'agree' : 'disagree'}">${f.agree ? 'yes' : 'no'}</span></td>
-      <td class="num">${f.gap}</td>
-      <td><span class="chip ${f.finalClass === 'review' ? 'review' : f.finalClass}">${f.finalClass}</span></td>
-      <td>${r.label ? `<span class="chip ${r.label}">${r.label}</span>` : ''}</td>
-    </tr>`;
-  }).join('');
-  return head + rows + '</tbody></table>';
-}
-
 function showConversation(dialog: HTMLDialogElement, row: RowResult): void {
   dialog.querySelector('#r-conversation-title')!.textContent = `Conversation for row ${row.id}`;
   const body = dialog.querySelector('#r-conversation-body')!;
@@ -230,11 +199,8 @@ function showConversation(dialog: HTMLDialogElement, row: RowResult): void {
   original.open = false;
   original.hidden = !row.textOriginal || row.textOriginal === row.textAnonymised;
   original.querySelector('pre')!.textContent = original.hidden ? '' : row.textOriginal ?? '';
+  dialog.querySelector('#r-calculation')!.innerHTML = methodDetails(row);
   dialog.showModal();
-}
-
-function esc(s: string): string {
-  return s.replace(/[<>&"]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;'}[c] as string));
 }
 
 function buildEvalPanel(results: RowResult[]): HTMLElement {
@@ -273,7 +239,7 @@ function buildEvalPanel(results: RowResult[]): HTMLElement {
     idx => macroF1(indexed(truth, idx), indexed(predA, idx)));
 
   // Fusion rules
-  const rules: FusionRule[] = ['digit', 'mostConfident', 'agreement'];
+  const rules: FusionRule[] = ['digit', 'highestClassRangeMass', 'agreement'];
   const fusionRows = rules.map(rule => {
     const preds = results.map(r => fuse(r.digit, r.abc, rule).finalClass);
     const kept = preds.map((p, i) => ({ p, i })).filter(x => x.p !== 'review');
@@ -306,36 +272,36 @@ function buildEvalPanel(results: RowResult[]): HTMLElement {
       <div class="panel">
         <h3>Inter-rater agreement (${withLabel2.length} rows with label_2)</h3>
         <div class="metrics-grid">
-          <div class="metric-card"><div class="label">weighted kappa (quadratic)</div><div class="value">${kappa.toFixed(3)}</div></div>
-          <div class="metric-card"><div class="label">raw agreement</div><div class="value">${(agree * 100).toFixed(1)}%</div></div>
+          <div class="metric-card"><div class="label">${fieldLabel('raterKappa')}</div><div class="value">${Number.isFinite(kappa) ? kappa.toFixed(3) : 'Undefined'}</div></div>
+          <div class="metric-card"><div class="label">${fieldLabel('raterAgreement')}</div><div class="value">${(agree * 100).toFixed(1)}%</div></div>
         </div>
       </div>`;
   }
 
   panel.innerHTML = `
-    <h3>Evaluation vs. label — primary target hot vs non-hot</h3>
+    <h3>Evaluation vs. label — primary target hot vs non-hot · ${fieldLabel('interval')}</h3>
     <div class="metrics-grid">
-      ${metric('AUC (method 1)', aucDigit)}
+      ${metric(fieldLabel('auc', 'AUC (method 1)'), aucDigit)}
       ${metric('AUC (method 2)', aucAbc)}
-      ${metric('Brier (method 1)', brierDigit)}
+      ${metric(fieldLabel('brier', 'Brier (method 1)'), brierDigit)}
       ${metric('Brier (method 2)', brierAbc)}
-      ${metric('ECE (method 1)', eceDigit)}
+      ${metric(fieldLabel('ece', 'ECE (method 1)'), eceDigit)}
       ${metric('ECE (method 2)', eceAbc)}
-      ${metric('Accuracy 3 classes (method 1)', accD)}
+      ${metric(fieldLabel('accuracy', 'Accuracy 3 classes (method 1)'), accD)}
       ${metric('Accuracy 3 classes (method 2)', accA)}
-      ${metric('Macro-F1 3 classes (method 1)', f1D)}
+      ${metric(fieldLabel('macroF1', 'Macro-F1 3 classes (method 1)'), f1D)}
       ${metric('Macro-F1 3 classes (method 2)', f1A)}
     </div>
 
     <h3 style="margin-top:20px">Paired comparison (method 1 − method 2)</h3>
     <div class="metrics-grid">
-      ${metric('ΔAUC (1 − 2)', diffAuc)}
-      ${metric('ΔMacro-F1 (1 − 2)', diffF1)}
+      ${metric(fieldLabel('diffAuc', 'ΔAUC (1 − 2)'), diffAuc)}
+      ${metric(fieldLabel('diffF1', 'ΔMacro-F1 (1 − 2)'), diffF1)}
     </div>
 
     <h3 style="margin-top:20px">Fusion rules</h3>
     <div class="table-wrap"><table><thead><tr>
-      <th>rule</th><th class="num">"review" cases</th><th class="num">accuracy (3 cl., 95% CI)</th><th class="num">macro-F1 (3 cl., 95% CI)</th>
+      ${['fusionRule', 'reviewRate', 'accuracy', 'macroF1'].map(columnHeader).join('')}
     </tr></thead><tbody>
       ${fusionRows.map(f => `<tr>
         <td>${ruleLabel(f.rule)}</td>
@@ -345,13 +311,13 @@ function buildEvalPanel(results: RowResult[]): HTMLElement {
       </tr>`).join('')}
     </tbody></table></div>
 
-    <h3 style="margin-top:20px">Confusion matrices (rows = truth, cols = prediction)</h3>
+    <h3 style="margin-top:20px">${fieldLabel('confusionMatrix', 'Confusion matrices')}</h3>
     <div class="grid">
       <div>${cmHtml('Method 1 (0-9)', cmD)}</div>
       <div>${cmHtml('Method 2 (A/B/C)', cmA)}</div>
     </div>
 
-    <h3 style="margin-top:20px">Reliability curves (p(hot) → observed frequency)</h3>
+    <h3 style="margin-top:20px">${fieldLabel('reliability')} · ${fieldLabel('meanProbability')}</h3>
     <div class="grid">
       <div><div class="chart-wrap"><canvas id="rel-digit"></canvas></div></div>
       <div><div class="chart-wrap"><canvas id="rel-abc"></canvas></div></div>
@@ -378,14 +344,14 @@ function metric(label: string, ci: { mean: number; lo: number; hi: number }): st
   return `<div class="metric-card">
     <div class="label">${label}</div>
     <div class="value">${ci.mean.toFixed(3)}</div>
-    <div class="ci">IC 95% [${ci.lo.toFixed(3)}, ${ci.hi.toFixed(3)}]</div>
+    <div class="ci">95% [${ci.lo.toFixed(3)}, ${ci.hi.toFixed(3)}]</div>
   </div>`;
 }
 
 function ruleLabel(r: FusionRule): string {
   switch (r) {
     case 'digit': return 'reference method (0-9)';
-    case 'mostConfident': return 'most confident method';
+    case 'highestClassRangeMass': return 'Highest class range probability mass';
     case 'agreement': return 'agreement required';
   }
 }
@@ -408,15 +374,15 @@ function cmHtml(title: string, cm: number[][]): string {
     </table>`;
 }
 
-function reliabilityChart(c: HTMLCanvasElement, pts: { confidence: number; accuracy: number; count: number }[], title: string): void {
+function reliabilityChart(c: HTMLCanvasElement, pts: { meanProbability: number; accuracy: number; count: number }[], title: string): void {
   const kept = pts.filter(p => p.count > 0);
   new Chart(c, {
     type: 'line',
     data: {
-      labels: kept.map(p => (p.confidence * 100).toFixed(0) + '%'),
+      labels: kept.map(p => (p.meanProbability * 100).toFixed(0) + '%'),
       datasets: [
         { label: 'observed', data: kept.map(p => p.accuracy), borderColor: '#58a6ff', tension: 0.3 },
-        { label: 'perfect', data: kept.map(p => p.confidence), borderColor: '#8b949e', borderDash: [4,4] }
+        { label: 'perfect', data: kept.map(p => p.meanProbability), borderColor: '#8b949e', borderDash: [4,4] }
       ]
     },
     options: { responsive: true, maintainAspectRatio: false, scales: { y: { min: 0, max: 1 } },

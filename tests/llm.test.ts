@@ -44,7 +44,7 @@ describe('chatCompletion', () => {
     const fake = vi.fn().mockResolvedValue(okResponse({ choices: [validChoice] }));
     const r = await chatCompletion({ ...settings, baseUrl: 'https://api.openai.com/v1', model }, [], {}, fake);
     const body = JSON.parse(fake.mock.calls[0][1].body);
-    expect(body).toMatchObject({ model, reasoning_effort: 'none', max_completion_tokens: 32, logprobs: true, top_logprobs: 10, temperature: 0 });
+    expect(body).toMatchObject({ model, reasoning_effort: 'none', max_completion_tokens: 1, logprobs: true, top_logprobs: 20, temperature: 0 });
     expect(body).not.toHaveProperty('max_tokens');
     expect(r.topLogprobs).toEqual(validChoice.logprobs.content[0].top_logprobs);
   });
@@ -68,7 +68,7 @@ describe('chatCompletion', () => {
   it('uses the one-token legacy parameter for the official GPT-4.1 mini endpoint', async () => {
     const fake = vi.fn().mockResolvedValue(okResponse({ choices: [validChoice] }));
     await chatCompletion({ ...settings, baseUrl: 'https://api.openai.com/v1', model: 'gpt-4.1-mini', maxTokensParam: 'max_completion_tokens' }, [], {}, fake);
-    expect(JSON.parse(fake.mock.calls[0][1].body)).toEqual({ model: 'gpt-4.1-mini', messages: [], max_tokens: 1, logprobs: true, top_logprobs: 10, temperature: 0 });
+    expect(JSON.parse(fake.mock.calls[0][1].body)).toEqual({ model: 'gpt-4.1-mini', messages: [], max_tokens: 1, logprobs: true, top_logprobs: 20, temperature: 0 });
   });
 
   it('excludes Claude even when entered as a custom model ID', async () => {
@@ -150,7 +150,7 @@ describe('Vertex AI', () => {
     const fake = vi.fn().mockResolvedValue(vertexResult());
     await chatCompletion({ ...vertex, baseUrl: 'https://proxy.test/vertex/v1', model, gcpLocation: 'global' }, [], {}, fake);
     expect(fake.mock.calls[0][0]).toBe(`https://proxy.test/vertex/v1/projects/my-project/locations/global/publishers/google/models/${model}:generateContent`);
-    expect(JSON.parse(fake.mock.calls[0][1].body).generationConfig).toEqual({ responseLogprobs: true, logprobs: 10, maxOutputTokens: 1, thinkingConfig: { thinkingLevel } });
+    expect(JSON.parse(fake.mock.calls[0][1].body).generationConfig).toEqual({ responseLogprobs: true, logprobs: 20, maxOutputTokens: 1, temperature: 0, thinkingConfig: { thinkingLevel } });
   });
 
   it('reports missing or rejected OAuth credentials', async () => {

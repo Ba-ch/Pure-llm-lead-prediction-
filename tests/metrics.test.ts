@@ -28,16 +28,16 @@ describe('brier', () => {
 });
 
 describe('ece', () => {
-  it('zero when probs = labels (confidence matches accuracy per bin)', () => {
-    // bin 0 (p=0): acc=0; bin 9 (p≈1): acc=1 → |conf - acc| = 0 in every used bin.
+  it('zero when probs = labels (mean probability matches accuracy per bin)', () => {
+    // bin 0 (p=0): acc=0; bin 9 (p≈1): acc=1 → |mean probability - acc| = 0 in every used bin.
     const probs = [0, 0, 1, 1];
     const labels: (0|1)[] = [0, 0, 1, 1];
     // The 0.9999999 clamp in ece() introduces a ~1e-7 gap when p=1; small enough.
     expect(ece(probs, labels, 10)).toBeCloseTo(0, 5);
   });
   it('known value for a simple split', () => {
-    // bin 1 (0.1–0.2) has [0,0], conf 0.15 → gap 0.15
-    // bin 8 (0.8–0.9) has [1,1], conf 0.85 → gap 0.15
+    // bin 1 (0.1–0.2) has [0,0], mean probability 0.15 → gap 0.15
+    // bin 8 (0.8–0.9) has [1,1], mean probability 0.85 → gap 0.15
     // ECE = 0.5*0.15 + 0.5*0.15 = 0.15
     const probs = [0.15, 0.15, 0.85, 0.85];
     const labels: (0|1)[] = [0, 0, 1, 1];
@@ -89,4 +89,8 @@ describe('kappaQuadratic', () => {
     const far:   ClassName[] = ['cold','hot', 'warm','warm','hot','hot']; // cold→hot
     expect(kappaQuadratic(a, close)).toBeGreaterThan(kappaQuadratic(a, far));
   });
+});
+
+it('quadratic weighted Cohen’s kappa gives partial credit for an adjacent class', () => {
+  expect(kappaQuadratic(['cold', 'warm', 'hot'], ['cold', 'hot', 'hot'])).toBeCloseTo(0.8, 10);
 });

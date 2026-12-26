@@ -1,3 +1,4 @@
+import { addFormHelp, fieldLabel, helpIcon } from './help';
 /** Saved model connections and live verification of candidate token probabilities. */
 import { chatCompletion, connectionBaseUrl, listOllamaModels, ollamaEndpointInput, usesReasoningNone, validateLlmSettings, vertexEndpointInput, type ChatResponse } from '../llm';
 import { MAX_TOP_LOGPROBS, MIN_TOP_LOGPROBS, OLLAMA_BASE_URL, OPENAI_BASE_URL, PROVIDERS, vertexDefaultBaseUrl } from '../providers';
@@ -31,6 +32,7 @@ export function renderSettings(host: HTMLElement): void {
             <small id="s-model-hint"></small>
             <div id="s-ollama-models" hidden>
               <div class="row">
+                <label for="s-pulled-models" hidden>Locally pulled models</label>
                 <select id="s-pulled-models" aria-label="Locally pulled models" hidden></select>
                 <button id="s-load-models" class="secondary shrink">Load local models</button>
               </div>
@@ -73,6 +75,7 @@ export function renderSettings(host: HTMLElement): void {
         <p><small>Anthropic Claude is excluded because its API does not expose token log probabilities.</small></p>
         <details>
           <summary>Advanced request settings</summary>
+          <p>${fieldLabel('temperature')} 0 · ${fieldLabel('max_tokens')} 1 · ${fieldLabel('logprobs')} enabled</p>
           <div class="grid">
             <div id="s-token-settings">
               <label for="s-maxparam">Token limit parameter</label>
@@ -121,6 +124,7 @@ export function renderSettings(host: HTMLElement): void {
   const test = $<HTMLButtonElement>('s-test');
   const listButton = $<HTMLButtonElement>('s-load-models');
   const pulledSelect = $<HTMLSelectElement>('s-pulled-models');
+  const pulledLabel = host.querySelector<HTMLLabelElement>('label[for="s-pulled-models"]')!;
   let connections = loadConnections();
   let editing: LlmConnection | undefined = state.connection;
   let revision = 0;
@@ -155,6 +159,7 @@ export function renderSettings(host: HTMLElement): void {
   function resetModelList(): void {
     ollamaListRevision++;
     pulledSelect.hidden = true;
+    pulledLabel.hidden = true;
     pulledSelect.replaceChildren();
     $('s-model-list-status').textContent = '';
   }
@@ -206,7 +211,7 @@ export function renderSettings(host: HTMLElement): void {
     project.value = settings.gcpProjectId ?? '';
     location.value = settings.gcpLocation ?? 'global';
     manualMaxParam = settings.maxTokensParam;
-    top.value = String(settings.topLogprobs ?? MIN_TOP_LOGPROBS);
+    top.value = String(settings.topLogprobs ?? MAX_TOP_LOGPROBS);
     conc.value = String(settings.concurrency);
     timeout.value = String(settings.timeoutMs);
     remember.checked = connection?.remember ?? false;
@@ -318,6 +323,7 @@ export function renderSettings(host: HTMLElement): void {
       if (started !== ollamaListRevision) return;
       pulledSelect.replaceChildren(new Option('Choose a pulled model', ''), ...names.map(name => new Option(name, name)));
       pulledSelect.hidden = names.length === 0;
+      pulledLabel.hidden = pulledSelect.hidden;
       listStatus.textContent = names.length ? `${names.length} local models found.` : 'No local models found. Pull a model in Ollama or enter an existing tag.';
     } catch (e) {
       if (started === ollamaListRevision) listStatus.textContent = (e as Error).message;
@@ -350,6 +356,12 @@ export function renderSettings(host: HTMLElement): void {
     }
   };
 
+  addFormHelp(host, {
+    's-connection': 'connection', 's-provider': 'provider', 's-model': 'model', 's-url': 'baseUrl',
+    's-pulled-models': 'pulledModels', 's-top': 'top_logprobs', 's-project': 'gcpProjectId', 's-location': 'gcpLocation',
+    's-key': 'apiKey', 's-remember': 'remember', 's-maxparam': 'maxTokensParam',
+    's-conc': 'concurrency', 's-timeout': 'timeoutMs'
+  });
   fill(editing);
 }
 
@@ -362,6 +374,7 @@ function renderSample(host: HTMLElement, result: ChatResponse): void {
     const th = document.createElement('th');
     th.scope = 'col';
     th.textContent = title;
+    if (title === 'Log probability') th.insertAdjacentHTML('beforeend', helpIcon('logprob'));
     header.append(th);
   }
   const rows = table.createTBody();

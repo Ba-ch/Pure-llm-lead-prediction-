@@ -3,132 +3,121 @@ import type {
 } from './types';
 import { CLASS_INDEX } from './types';
 
-/** Fixed digit ranges used for Method 1 confidence (independent of UI thresholds). */
+/** Fixed digit ranges for Method 1 class range probability mass. */
 export const DIGIT_CLASS_RANGE: Record<ClassName, [number, number]> = {
   cold: [0, 3],
   warm: [4, 6],
-  hot:  [7, 9]
+  hot: [7, 9]
 };
 
-/** Clamp a digit (0..9) into one of the three classes using fixed ranges. */
 export function digitToClassFixed(d: number): ClassName {
-  if (d <= 3) return 'cold';
-  if (d <= 6) return 'warm';
+  if (d <= DIGIT_CLASS_RANGE.cold[1]) return 'cold';
+  if (d <= DIGIT_CLASS_RANGE.warm[1]) return 'warm';
   return 'hot';
 }
 
 /**
- * Apply user thresholds to a 0..100 score.
- *  score < low   → cold
- *  low ≤ score ≤ high → warm
- *  score > high  → hot
- *
- * Note: UI thresholds operate on the 0..100 score, while confidence uses the
- * fixed digit ranges. The two can disagree: that is intentional and documented
- * in the UI (e.g. threshold 20/66 moves the cold/warm boundary off the 0-3/4-6
- * digit split).
+ * Threshold classification of the intent score S.
+ * Cold when S < low, warm when low <= S <= high, hot when S > high.
  */
 export function classify(score: number, t: Thresholds): ClassName {
   if (score < t.low) return 'cold';
-  if (score < t.high) return 'warm';
+  if (score <= t.high) return 'warm';
   return 'hot';
 }
 
-/**
- * From a `top_logprobs` list, extract a probability distribution over digits 0..9.
- * - Tokens are trimmed; only single-digit tokens count.
- * - If a digit appears several times, probabilities are summed before normalising.
- * - If no digit is present, throws an explicit error.
- */
+/** Normalized decision margin to the nearest threshold bounding the assigned class. */
+export function decisionMargin(score: number, t: Thresholds): number {
+  const { low, high } = t;
+  let margin: number;
+  switch (classify(score, t)) {
+    case 'cold':
+      margin = low > 0 ? (low - score) / low : 0;
+      break;
+    case 'warm':
+      margin = high > low ? Math.min(score - low, high - score) / ((high - low) / 2) : 0;
+      break;
+    case 'hot':
+      margin = high < 100 ? (score - high) / (100 - high) : 0;
+      break;
+  }
+  return Math.min(1, Math.max(0, margin));
+}
+
+export class InvalidConversationError extends Error {}
+
+/** Shift by the largest retained log probability to avoid underflow. Missing tokens keep zero mass. */
+function renormalizedProbabilities(top: readonly TopLogprob[], alphabet: string): number[] {
+  const retained: { index: number; logprob: number }[] = [];
+  let largest = -Infinity;
+  for (const candidate of top) {
+    if (typeof candidate?.token !== 'string' || !Number.isFinite(candidate.logprob)) continue;
+    const token = candidate.token.trim();
+    if (token.length !== 1) continue;
+    const index = alphabet.indexOf(token);
+    if (index < 0) continue;
+    retained.push({ index, logprob: candidate.logprob });
+    largest = Math.max(largest, candidate.logprob);
+  }
+  if (!retained.length) {
+    const missing = alphabet === 'ABC' ? 'no letter A/B/C' : 'no digit 0–9';
+    throw new InvalidConversationError(`Conversation is invalid because top_logprobs returned ${missing} with a usable log probability.`);
+  }
+  const weights = new Array<number>(alphabet.length).fill(0);
+  for (const { index, logprob } of retained) weights[index] += Math.exp(logprob - largest);
+  const total = weights.reduce((sum, value) => sum + value, 0);
+  return weights.map(value => value / total);
+}
+
+/** Renormalized probability of each digit, combining repeated tokens. */
 export function extractDigitDistribution(top: readonly TopLogprob[]): number[] {
-  const raw = new Array<number>(10).fill(0);
-  let found = false;
-  for (const t of top) {
-    if (!t || typeof t.token !== 'string') continue;
-    const s = t.token.trim();
-    if (s.length !== 1) continue;
-    const d = s.charCodeAt(0) - 48;
-    if (d < 0 || d > 9) continue;
-    if (typeof t.logprob !== 'number' || !isFinite(t.logprob)) continue;
-    raw[d] += Math.exp(t.logprob);
-    found = true;
-  }
-  if (!found) {
-    throw new Error("Aucun chiffre 0-9 trouvé dans top_logprobs — vérifier le modèle et le prompt.");
-  }
-  const sum = raw.reduce((a, b) => a + b, 0);
-  if (!Number.isFinite(sum) || sum <= 0) throw new Error("Masse de probabilité inutilisable sur les chiffres.");
-  return raw.map(p => p / sum);
+  return renormalizedProbabilities(top, '0123456789');
 }
 
-/** Score a digit distribution. */
+/** Method 1 intent score, threshold classification and class range probability mass. */
 export function scoreFromDigits(probs: readonly number[], t: Thresholds): DigitResult {
-  if (probs.length !== 10) throw new Error("probs doit avoir 10 éléments");
-  let exp = 0;
+  if (probs.length !== 10) throw new Error('Expected one renormalized probability for each digit from 0 to 9.');
+  let expectation = 0;
   let topDigit = 0;
-  let topP = -1;
-  for (let d = 0; d < 10; d++) {
-    exp += d * probs[d];
-    if (probs[d] > topP) { topP = probs[d]; topDigit = d; }
+  const classProbs = { cold: 0, warm: 0, hot: 0 };
+  for (let digit = 0; digit < 10; digit++) {
+    expectation += digit * probs[digit];
+    classProbs[digitToClassFixed(digit)] += probs[digit];
+    if (probs[digit] > probs[topDigit]) topDigit = digit;
   }
-  const score = (100 * exp) / 9;
+  const score = 100 * expectation / 9;
   const classPredicted = classify(score, t);
-  const [lo, hi] = DIGIT_CLASS_RANGE[classPredicted];
-  let confidence = 0;
-  for (let d = lo; d <= hi; d++) confidence += probs[d];
-  return { score, expectation: exp, topDigit, probs: probs.slice(), classPredicted, confidence };
+  return {
+    score, expectation, topDigit, probs: probs.slice(), classPredicted,
+    margin: decisionMargin(score, t), classProbs, classRangeMass: classProbs[classPredicted]
+  };
 }
 
-/** End-to-end helper: logprobs → DigitResult. */
 export function scoreDigit(top: readonly TopLogprob[], t: Thresholds): DigitResult {
   return scoreFromDigits(extractDigitDistribution(top), t);
 }
 
-/**
- * Extract an A/B/C probability distribution. `order` controls which letter maps
- * to which class, for position-bias tests. Default 'abc' → A=cold, B=warm, C=hot.
- */
+/** Renormalized probability of each letter before mapping to classes. */
 export function extractAbcDistribution(
   top: readonly TopLogprob[],
   order: 'abc' | 'cba' = 'abc'
 ): { pA: number; pB: number; pC: number } {
-  let pA = 0, pB = 0, pC = 0;
-  let found = false;
-  for (const t of top) {
-    if (!t || typeof t.token !== 'string') continue;
-    const s = t.token.trim().toUpperCase();
-    if (s.length !== 1) continue;
-    if (typeof t.logprob !== 'number' || !isFinite(t.logprob)) continue;
-    const p = Math.exp(t.logprob);
-    if (s === 'A') { pA += p; found = true; }
-    else if (s === 'B') { pB += p; found = true; }
-    else if (s === 'C') { pC += p; found = true; }
-  }
-  if (!found) {
-    throw new Error("Aucune lettre A, B ou C trouvée dans top_logprobs.");
-  }
-  const sum = pA + pB + pC;
-  if (!Number.isFinite(sum) || sum <= 0) throw new Error("Masse de probabilité inutilisable sur les lettres A, B et C.");
-  const norm = { pA: pA / sum, pB: pB / sum, pC: pC / sum };
-  // `order` is applied by the caller when building the AbcResult.
-  void order;
-  return norm;
+  void order; // Letter probabilities are independent of the class mapping.
+  const [pA, pB, pC] = renormalizedProbabilities(top, 'ABC');
+  return { pA, pB, pC };
 }
 
+/** Method 2 class range probability mass is the renormalized probability of the winning letter. */
 export function abcFromLogprobs(
   top: readonly TopLogprob[],
   order: 'abc' | 'cba' = 'abc'
 ): AbcResult {
   const { pA, pB, pC } = extractAbcDistribution(top, order);
-  // In 'abc': A=cold, B=warm, C=hot. In 'cba': A=hot, B=warm, C=cold.
   const pCold = order === 'abc' ? pA : pC;
-  const pWarm = pB;
-  const pHot  = order === 'abc' ? pC : pA;
-  const probs: [ClassName, number][] = [['cold', pCold], ['warm', pWarm], ['hot', pHot]];
-  probs.sort((a, b) => b[1] - a[1]);
-  const classPredicted = probs[0][0];
-  const confidence = probs[0][1];
-  return { pCold, pWarm, pHot, classPredicted, confidence };
+  const pHot = order === 'abc' ? pC : pA;
+  const classRangeMass = Math.max(pA, pB, pC);
+  const classPredicted = pCold === classRangeMass ? 'cold' : pB === classRangeMass ? 'warm' : 'hot';
+  return { pCold, pWarm: pB, pHot, classPredicted, classRangeMass };
 }
 
 /** Fuse two method predictions and expose agreement / class-gap. */
@@ -149,8 +138,8 @@ export function fuse(
   switch (rule) {
     case 'digit':
       finalClass = left; break;
-    case 'mostConfident':
-      finalClass = (a!.confidence > d!.confidence) ? right : left; break;
+    case 'highestClassRangeMass':
+      finalClass = (a!.classRangeMass > d!.classRangeMass) ? right : left; break;
     case 'agreement':
       if (agree) finalClass = left;
       else finalClass = gap === 2 ? 'review' : 'review';

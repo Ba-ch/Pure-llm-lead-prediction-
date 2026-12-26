@@ -30,12 +30,14 @@ export interface LogprobsPayload {
 
 /** Method 1 (0-9 digit) result. */
 export interface DigitResult {
-  score: number;              // 0..100
+  score: number;              // intent score, 0–100
   expectation: number;        // 0..9
   topDigit: number;           // most probable digit
-  probs: number[];            // length 10, normalised over digits
+  probs: number[];            // length 10, renormalized probability for each digit
   classPredicted: ClassName;
-  confidence: number;         // sum of probs over class range
+  margin: number;             // normalized decision margin
+  classProbs: Record<ClassName, number>;
+  classRangeMass: number;     // class range probability mass for the threshold classification
 }
 
 /** Method 2 (A/B/C) result. */
@@ -44,10 +46,10 @@ export interface AbcResult {
   pWarm: number;
   pHot: number;
   classPredicted: ClassName;
-  confidence: number;
+  classRangeMass: number;     // renormalized probability of the predicted letter
 }
 
-export type FusionRule = 'digit' | 'mostConfident' | 'agreement';
+export type FusionRule = 'digit' | 'highestClassRangeMass' | 'agreement';
 
 export interface FusionResult {
   agree: boolean;
@@ -61,9 +63,20 @@ export interface ScoringRunDetails {
   thresholds: Thresholds;
   fusionRule: FusionRule;
   abcOrder: 'abc' | 'cba';
+  N: number;
+  top_logprobs: number;
+  temperature: number;
+  max_tokens: number;
+  logprobs: boolean;
 }
 
+export type ResultStatus = 'ok' | 'invalid' | 'error';
+
 export interface RowResult {
+  status: ResultStatus;
+  biasClass?: ClassName;
+  biasStatus?: ResultStatus;
+  biasError?: string;
   id: string;
   excerpt: string;
   textAnonymised: string;

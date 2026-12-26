@@ -45,20 +45,20 @@ export function ece(probs: readonly number[], labels: readonly (0 | 1)[], nBins 
   if (probs.length !== labels.length) throw new Error("longueur probs ≠ labels");
   const n = probs.length;
   if (n === 0) return NaN;
-  const bins = Array.from({ length: nBins }, () => ({ n: 0, confSum: 0, hits: 0 }));
+  const bins = Array.from({ length: nBins }, () => ({ n: 0, probabilitySum: 0, hits: 0 }));
   for (let i = 0; i < n; i++) {
     const p = Math.min(0.9999999, Math.max(0, probs[i]));
     const b = Math.min(nBins - 1, Math.floor(p * nBins));
     bins[b].n++;
-    bins[b].confSum += p;
+    bins[b].probabilitySum += p;
     bins[b].hits += labels[i];
   }
   let e = 0;
   for (const b of bins) {
     if (b.n === 0) continue;
-    const conf = b.confSum / b.n;
+    const meanProbability = b.probabilitySum / b.n;
     const acc = b.hits / b.n;
-    e += (b.n / n) * Math.abs(conf - acc);
+    e += (b.n / n) * Math.abs(meanProbability - acc);
   }
   return e;
 }
@@ -66,17 +66,17 @@ export function ece(probs: readonly number[], labels: readonly (0 | 1)[], nBins 
 /** Points for a reliability diagram. */
 export function reliability(
   probs: readonly number[], labels: readonly (0 | 1)[], nBins = 10
-): { confidence: number; accuracy: number; count: number }[] {
-  const bins = Array.from({ length: nBins }, () => ({ n: 0, confSum: 0, hits: 0 }));
+): { meanProbability: number; accuracy: number; count: number }[] {
+  const bins = Array.from({ length: nBins }, () => ({ n: 0, probabilitySum: 0, hits: 0 }));
   for (let i = 0; i < probs.length; i++) {
     const p = Math.min(0.9999999, Math.max(0, probs[i]));
     const b = Math.min(nBins - 1, Math.floor(p * nBins));
     bins[b].n++;
-    bins[b].confSum += p;
+    bins[b].probabilitySum += p;
     bins[b].hits += labels[i];
   }
   return bins.map(b => ({
-    confidence: b.n ? b.confSum / b.n : 0,
+    meanProbability: b.n ? b.probabilitySum / b.n : 0,
     accuracy: b.n ? b.hits / b.n : 0,
     count: b.n
   }));

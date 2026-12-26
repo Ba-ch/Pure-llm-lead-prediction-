@@ -22,6 +22,7 @@ export interface AppState {
   synonyms: LabelSynonyms;
   limitN: number | null;
 
+  N: number;
   thresholds: Thresholds;
   fusionRule: FusionRule;
   invertAbc: boolean;
@@ -37,6 +38,7 @@ export const state: AppState = {
   anon: { ...DEFAULT_ANON },
   synonyms: { ...DEFAULT_SYNONYMS },
   limitN: null,
+  N: 0,
   thresholds: { low: 33, high: 66 },
   fusionRule: 'digit',
   invertAbc: false,

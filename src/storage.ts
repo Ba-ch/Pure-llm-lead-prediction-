@@ -22,7 +22,7 @@ export const DEFAULT_SETTINGS: LlmSettings = {
   apiKey: '',
   model: 'gpt-6-luna',
   maxTokensParam: 'max_tokens',
-  topLogprobs: MIN_TOP_LOGPROBS,
+  topLogprobs: MAX_TOP_LOGPROBS,
   concurrency: 3,
   timeoutMs: 30_000
 };
@@ -34,8 +34,8 @@ function connectionKey(id: string): string {
 }
 
 function loadStoredSettings(stored: Partial<LlmSettings>, apiKey: string): LlmSettings {
-  const top = stored.topLogprobs ?? MIN_TOP_LOGPROBS;
-  const topLogprobs = Number.isInteger(top) && top >= MIN_TOP_LOGPROBS && top <= MAX_TOP_LOGPROBS ? top : MIN_TOP_LOGPROBS;
+  const top = stored.topLogprobs ?? MAX_TOP_LOGPROBS;
+  const topLogprobs = Number.isInteger(top) && top >= MIN_TOP_LOGPROBS && top <= MAX_TOP_LOGPROBS ? top : MAX_TOP_LOGPROBS;
   return { ...DEFAULT_SETTINGS, ...stored, apiKey, topLogprobs };
 }
 

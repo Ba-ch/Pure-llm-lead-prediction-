@@ -10,7 +10,7 @@
 2. [System Architecture](#system-architecture)
 3. [Methodology](#methodology)
 4. [Detailed Mathematical Formulations](#detailed-mathematical-formulations)
-5. [Confidence Calculation](#confidence-calculation)
+5. [Class range probability mass](#class-range-probability-mass)
 6. [Threshold Mechanism](#threshold-mechanism)
 7. [Fusion Strategies](#fusion-strategies)
 8. [Evaluation Framework](#evaluation-framework)
@@ -21,14 +21,14 @@
 
 ## Executive Summary
 
-This document describes a two-method framework for commercial intent scoring in customer-bot conversations using language model log-probabilities (logits). Rather than relying on softmax probabilities or model-agnostic heuristics, we extract and analyze the raw log-probability distributions over discrete token outputs to infer intent with calibrated confidence intervals.
+Both methods use the first generated token’s candidate log probabilities to estimate commercial intent in conversations between a user and a bot.
 
 **Key innovations:**
 - **Method 1 (0-9 Ordinal Scale)**: Extracts expected value from digit logits via top-k log-probabilities, converting probabilistic intent to a continuous 0-100 score
 - **Method 2 (Discrete A/B/C)**: Direct classification using argmax over letter probabilities, providing discrete decision boundaries
-- **Confidence Quantification**: Confidence scores derived from cumulative probability masses over intent-consistent token ranges
+- **Class range probability mass** describes support for each method’s prediction.
 - **Fusion Framework**: Combines both methods via configurable rules (reference, consensus, or agreement-required)
-- **Statistical Rigor**: Bootstrap-based confidence intervals (95% CI) on all metrics, addressing small-sample concerns
+- **Statistical Rigor**: Bootstrap intervals (95% CI) on all metrics, addressing small-sample concerns
 
 ---
 
@@ -145,11 +145,11 @@ User Input (CSV/XLSX/JSONL)
 
 ### 2.1 Problem Formulation
 
-**Goal**: Given a conversation $C = \{(r_1, m_1), \ldots, (r_n, m_n)\}$ where $r_i \in \{\text{bot, user}\}$ is the speaker role and $m_i$ is the message content, estimate the commercial intent $I \in \{0, 1, 2\} \equiv \{\text{cold, warm, hot}\}$ with confidence $\alpha \in [0, 1]$.
+**Goal**: Given a conversation $C = \{(r_1, m_1), \ldots, (r_n, m_n)\}$ where $r_i \in \{\text{bot, user}\}$ is the speaker role and $m_i$ is the message content, estimate the commercial intent $I \in \{0, 1, 2\} \equiv \{\text{cold, warm, hot}\}$ with class range probability mass $\alpha \in [0, 1]$.
 
 **Constraints**:
 - **Single-token output**: Model generates exactly one token to avoid ambiguous multi-token interpretations
-- **Log-probability access**: Direct access to unnormalized log-probabilities (logits) over token vocabulary
+- **Log-probability access**: Access to candidate log probabilities over token vocabulary
 - **Stateless inference**: No conversation history between samples; each call is independent
 - **Privacy**: All PII removed before API transmission
 
@@ -173,7 +173,7 @@ The model selects a letter $l \in \{\text{A, B, C}\}$ where $\text{A} \to \text{
 **Advantages**:
 - Direct class output avoids intermediate transformation
 - Robust to digit misinterpretation
-- Class-specific confidence directly from probability masses
+- Class range probability mass from the predicted letter
 
 ---
 
@@ -184,10 +184,10 @@ The model selects a letter $l \in \{\text{A, B, C}\}$ where $\text{A} \to \text{
 Language models output logits $z_v \in \mathbb{R}$ for each vocabulary token $v$. The model provides:
 $$p(v | C) = \text{softmax}(z)_v = \frac{e^{z_v}}{\sum_{v'} e^{z_{v'}}}$$
 
-We access **unnormalized log-probabilities**:
+We access **log probabilities**:
 $$\log p(v | C) = z_v - \log \sum_{v'} e^{z_{v'}}$$
 
-The API returns `top_logprobs: 20` — the 20 tokens with highest log-probabilities plus their values.
+Each method requests one token at temperature zero and enables log probabilities. The default request is `top_logprobs: 20`, configurable from 10 to 20. Missing digits or letters have zero probability. A response with no usable digit for Method 1 or no A/B/C for Method 2 leaves the conversation invalid and the run continues.
 
 **Data structure returned**:
 ```json
@@ -219,7 +219,7 @@ From `top_logprobs`, extract all tokens that are **single digit characters**: $D
 For each digit $d$, the log-probability is:
 $$\log p_d = \text{logprobs}[d]$$
 
-**Whitespace handling**: Normalize tokens by stripping leading/trailing whitespace. Treat "7" and " 7" as the same token; sum their log-probabilities:
+**Whitespace handling**: Normalize tokens by stripping leading/trailing whitespace. Treat "7" and " 7" as the same token; add their probabilities:
 $$\log p_7 = \log\left(\sum_{t \in \{" 7", "7"\}} e^{\text{logprobs}[t]}\right)$$
 
 Using the **log-sum-exp trick** to avoid numerical overflow:
@@ -246,8 +246,7 @@ $$\text{score} = \frac{E[D]}{9} \times 100$$
 
 **Example**:
 - If $\tilde{p} = [0.05, 0.05, 0.1, 0.15, 0.2, 0.2, 0.15, 0.05, 0.03, 0.02]$ (for digits 0-9)
-- Then $E[D] = 0 \cdot 0.05 + 1 \cdot 0.05 + \cdots + 9 \cdot 0.02 = 4.57$
-- Score = $\frac{4.57}{9} \times 100 = 50.8$ (warm intent)
+- The expected digit is 4.17. The intent score is about 46.33, classified as warm.
 
 #### Step 5: Class Assignment via Thresholds
 
@@ -279,86 +278,33 @@ $$\text{class}_{\text{intent}} = \begin{cases} \text{cold} & \text{if } \text{cl
 To test for position bias (whether A/B/C position influences choice), we support **order inversion**:
 $$\text{class}_{\text{abc}}^{\text{inverted}} = \begin{cases} \text{cold} & \text{if } \text{class}_{\text{abc}} = C \\ \text{warm} & \text{if } \text{class}_{\text{abc}} = B \\ \text{hot} & \text{if } \text{class}_{\text{abc}} = A \end{cases}$$
 
-If agreement between original and inverted is high, position bias is minimal.
+Set N to draw a random sample of conversations without replacement. A value of zero skips the check. Each usable pair contributes to the agreement rate and quadratic weighted Cohen’s kappa after mapping the letters back to their classes. A failed comparison is excluded and recorded separately. The primary prediction still determines fusion.
 
 ---
 
-## Confidence Calculation
+## Class range probability mass
 
-### 4.1 Confidence in Method 1
+### 4.1 Method 1
 
-Confidence represents the **cumulative probability mass** in the digit range corresponding to the predicted class.
+The `classProbs` values are sums of the renormalized probabilities for digits 0–3 (cold), 4–6 (warm) and 7–9 (hot). They sum to one. Threshold classification picks the class whose value becomes `classRangeMass`. Changing thresholds can change the selected value while the three sums remain fixed.
 
-Define class-to-digit-range mapping:
-$$R_{\text{cold}} = \{0, 1, 2, 3\}, \quad R_{\text{warm}} = \{4, 5, 6\}, \quad R_{\text{hot}} = \{7, 8, 9\}$$
+### 4.2 Method 2
 
-For predicted class $c$, confidence is:
-$$\text{conf}_{\text{digit}} = \sum_{d \in R_c} \tilde{p}_d$$
-
-**Interpretation**: If class is "hot", confidence is the sum of probabilities for digits 7, 8, 9. High confidence means the model strongly prefers high-intent digits.
-
-**Key insight**: Confidence is **independent of thresholds**. It reflects the structure of the top-10 distribution, not where we draw the decision boundary (33/66). This decouples threshold calibration from confidence.
-
-**Example**:
-- Predicted class: hot (score = 75)
-- Distribution: $\tilde{p} = [0.02, 0.03, 0.05, 0.1, 0.15, 0.15, 0.2, 0.15, 0.1, 0.05]$ (digits 0-9)
-- Confidence = $\tilde{p}_7 + \tilde{p}_8 + \tilde{p}_9 = 0.15 + 0.1 + 0.05 = 0.30$ (30% confidence)
-
-This means: "Although the score is 75 (which we classify as hot), only 30% of the probability mass is in the high-intent digits. The model is somewhat ambivalent."
-
-### 4.2 Confidence in Method 2
-
-Confidence is the **maximum probability** after renormalization:
-$$\text{conf}_{\text{abc}} = \max(p_A, p_B, p_C)$$
-
-**Interpretation**: How strongly the model prefers the winning letter. Ranges from 0.33 (uniform, no preference) to 1.0 (certain).
-
-**Example**:
-- Probabilities: $p_A = 0.15, p_B = 0.25, p_C = 0.60$
-- Predicted class: hot (C)
-- Confidence: 0.60 (60% confident in hot)
-
-### 4.3 Calibration Properties
-
-**Method 1 confidence calibration**:
-- Confidence = cumulative mass in fixed digit range
-- **Advantage**: Independent of threshold changes; reusable if thresholds are adjusted
-- **Limitation**: Fixed ranges may not align perfectly with new thresholds
-
-**Method 2 confidence calibration**:
-- Confidence = argmax probability
-- **Advantage**: Direct model probability; no post-hoc aggregation
-- **Limitation**: Not comparable to Method 1 (different scale and meaning)
+The renormalized probability of the most probable letter becomes `classRangeMass`. If A, B and C have probabilities 0.15, 0.25 and 0.60 respectively, C wins with 0.60. This predicts hot under `abc` or cold under `cba`.
 
 ---
 
 ## Threshold Mechanism
 
-### 5.1 Threshold Role and Design
+### 5.1 Threshold classification
 
-Thresholds $t_{\text{low}}, t_{\text{high}}$ convert continuous score to discrete class:
-$$\text{score} \in [0, 100] \to \text{class} \in \{\text{cold, warm, hot}\}$$
+The default lower and upper thresholds are 33 and 66. An intent score below the lower threshold is cold, a score above the upper threshold is hot, and the closed interval between them is warm. The same comparison applies to fresh and cached results.
 
-**Default**: $t_{\text{low}} = 33, t_{\text{high}} = 66$ (equal-width bins).
+### 5.2 Normalized decision margin
 
-**User-configurable**: Application allows adjustment via slider (0-100 for each).
+The normalized decision margin divides the distance from the intent score to the closest threshold bounding its class by the maximum distance possible within that class. This maximum is the interval width for cold and hot, or half its width for warm. The value is clamped to the range from zero to one. A zero-width warm interval has margin zero.
 
-### 5.2 Threshold-Confidence Decoupling
-
-**Critical design principle**: Confidence and thresholds are **independent**.
-
-- **Confidence**: Reflects model's uncertainty (probability mass in relevant digit range)
-- **Thresholds**: Reflect decision boundary (what score counts as what class)
-
-**Why this matters**:
-1. User can adjust thresholds without re-calling the LLM (uses cached logprobs)
-2. Confidence remains meaningful across threshold changes
-3. Prevents threshold-fitting on the same dataset (exploration vs. exploitation)
-
-**Example scenario**:
-1. Initial thresholds: 33/66 → score = 50 → class = warm, conf = 0.40
-2. User adjusts to thresholds: 40/70 → score = 50 → class = warm, conf = 0.40 (unchanged)
-3. Confidence doesn't shift because it's based on fixed digit ranges, not thresholds
+With the default thresholds, 67 is hot but only one point above the upper threshold. Its margin is 1/34, about 0.029. At 49.5 the margin is one.
 
 ### 5.3 Threshold Selection Strategy
 
@@ -382,21 +328,13 @@ $$\text{final}_{\text{class}} = \text{class}_{\text{digit}}$$
 
 **Rationale**: Method 1 provides ordinal structure and expected value, which are interpretable.
 
-#### Rule 2: Most Confident
+#### Rule 2 — Highest class range probability mass
 
-Choose the method with higher confidence:
-$$\text{final}_{\text{class}} = \begin{cases} \text{class}_{\text{digit}} & \text{if } \text{conf}_{\text{digit}} > \text{conf}_{\text{abc}} \\ \text{class}_{\text{abc}} & \text{otherwise} \end{cases}$$
+`highestClassRangeMass` chooses Method 2 only if its class range probability mass exceeds Method 1’s. Method 1 wins ties.
 
-**Rationale**: Hedge by trusting whichever method is more certain.
+#### Rule 3 — Agreement required
 
-#### Rule 3: Agreement Required
-
-Classify as "review" if methods disagree by more than 1 step:
-$$\text{gap} = |\text{class}_{\text{digit}} - \text{class}_{\text{abc}}| \quad \text{(where cold=0, warm=1, hot=2)}$$
-
-$$\text{final}_{\text{class}} = \begin{cases} \text{class}_{\text{digit}} & \text{if } \text{gap} = 0 \text{ (agree)} \\ \text{class}_{\text{digit}} & \text{if } \text{gap} = 1 \text{ (adjacent; use digit)} \\ \text{review} & \text{if } \text{gap} = 2 \text{ (far apart; flag for manual review)} \end{cases}$$
-
-**Rationale**: Flags high-disagreement cases for human oversight; trades recall for precision.
+An agreement yields the shared prediction. Any disagreement yields `review`, including adjacent classes.
 
 ### 6.2 Fusion Metrics
 
@@ -443,10 +381,10 @@ where $\hat{p}_i = \text{score}_i / 100$ is the predicted probability of hot.
 Lower is better; 0 = perfect, 1 = worst.
 
 **Expected Calibration Error (ECE)**:
-$$\text{ECE} = \sum_{b=1}^{B} \frac{|G_b|}{n} \left| \text{acc}(G_b) - \text{conf}(G_b) \right|$$
+$$\text{ECE} = \sum_{b=1}^{B} \frac{|G_b|}{n} \left| \text{acc}(G_b) - \text{meanProbability}(G_b) \right|$$
 
 where $B = 10$ equal-width bins of predicted probabilities $\hat{p}$:
-- $\text{conf}(G_b) = \frac{1}{|G_b|} \sum_{i \in G_b} \hat{p}_i$ (average confidence in bin)
+- $\text{meanProbability}(G_b) = \frac{1}{|G_b|} \sum_{i \in G_b} \hat{p}_i$ (mean probability in bin)
 - $\text{acc}(G_b) = \frac{1}{|G_b|} \sum_{i \in G_b} y_i^{\text{binary}}$ (actual hot rate in bin)
 
 **Interpretation**: Are predictions calibrated? If model says "80% hot", is it actually hot ~80% of the time?
@@ -484,16 +422,16 @@ where:
 
 ### 7.2 Reliability Diagram
 
-Plot observed accuracy vs. predicted confidence across bins to visualize calibration:
-- **X-axis**: Predicted confidence (binned)
+Plot observed accuracy vs. predicted probability across bins to visualize calibration:
+- **X-axis**: Predicted probability (binned)
 - **Y-axis**: Observed frequency of hot
 - **Diagonal line**: Perfect calibration (y = x)
-- **Dots above line**: Underconfident (model says 50% but actually 60% hot)
-- **Dots below line**: Overconfident (model says 80% but actually 70% hot)
+- **Dots above line**: Underestimation (model says 50% but actually 60% hot)
+- **Dots below line**: Overestimation (model says 80% but actually 70% hot)
 
 ---
 
-## Bootstrap Confidence Intervals
+## Bootstrap Intervals
 
 ### 8.1 Motivation
 
@@ -578,8 +516,8 @@ where $\|$ is string concatenation.
 ```sql
 CREATE TABLE calls (
   key TEXT PRIMARY KEY,
-  digitResult JSON,  -- { score, probs[0..9], classPredicted, confidence }
-  abcResult JSON,    -- { pCold, pWarm, pHot, classPredicted, confidence }
+  digitResult JSON,  -- { score, probs[0..9], classPredicted, classProbs, classRangeMass, margin }
+  abcResult JSON,    -- { pCold, pWarm, pHot, classPredicted, classRangeMass }
   timestamp INTEGER  -- for cache expiry (optional)
 );
 ```
@@ -640,9 +578,9 @@ All tests run without network (mocked fetch); deterministic assertions with know
 
 | Edge Case | Handling |
 |-----------|----------|
-| No digits in top_logprobs | Throw explicit error; block scoring with clear message |
+| No usable digit or A/B/C | Mark the conversation invalid and continue processing other rows |
 | Missing whitespace variants of tokens | Log-sum-exp to combine probabilities |
-| All-uniform distribution | Confidence = 1/3 (maximum entropy) |
+| All-uniform distribution | Method 1 assigns 0.4, 0.3, 0.3 to the fixed ranges. Method 2 gives each class one third. |
 | Single label class | Metrics may be NaN; handled gracefully |
 | Tie in argmax | Use first occurrence (deterministic) |
 | Empty conversation | Parse as single user turn with empty content; score = 50 |
@@ -673,14 +611,18 @@ user: That sounds reasonable. How do I get started?
 **Method 1 output**:
 ```json
 {
-  "score": 78.5,
-  "probs": [0.01, 0.02, 0.05, 0.1, 0.15, 0.2, 0.2, 0.15, 0.08, 0.04],
+  "score": 77.77777777777777,
+  "expectation": 7,
+  "topDigit": 8,
+  "probs": [0, 0, 0, 0, 0.25, 0, 0, 0, 0.75, 0],
   "classPredicted": "hot",
-  "confidence": 0.27
+  "classProbs": { "cold": 0, "warm": 0.25, "hot": 0.75 },
+  "margin": 0.34640522875816976,
+  "classRangeMass": 0.75
 }
 ```
 
-**Interpretation**: Score of 78.5 (hot) with 27% confidence in digits 7-9. The distribution is spread; model is not highly certain about hotness, but leans that way.
+The intent score is above 66. The class range probability mass for hot is 0.75.
 
 **Method 2 output**:
 ```json
@@ -689,11 +631,11 @@ user: That sounds reasonable. How do I get started?
   "pWarm": 0.15,
   "pHot": 0.80,
   "classPredicted": "hot",
-  "confidence": 0.80
+  "classRangeMass": 0.80
 }
 ```
 
-**Interpretation**: Very confident (80%) in hot classification. Methods agree.
+**Interpretation**: The class range probability mass for hot is 0.80. Both methods predict hot.
 
 **Fusion output** (rule = "reference"):
 ```json
@@ -708,10 +650,10 @@ user: That sounds reasonable. How do I get started?
 
 ## Conclusion
 
-This architecture provides a **principled, transparent, and scientifically grounded** approach to intent scoring using language model logits. By combining two complementary methods (ordinal expected value + discrete classification), quantifying confidence via cumulative probability masses, and employing bootstrap-based statistical inference, we achieve:
+This architecture provides a **principled, transparent, and scientifically grounded** approach to intent scoring using language model logits. By combining two complementary methods (ordinal expected value + discrete classification), measuring class range probability mass, and employing bootstrap-based statistical inference, we achieve:
 
 1. **Interpretability**: Every score is traceable to model logits and can be audited
-2. **Calibration**: Confidence intervals account for sampling uncertainty
+2. **Calibration**: Bootstrap intervals account for sampling uncertainty
 3. **Flexibility**: Thresholds and fusion rules are configurable without retraining
 4. **Privacy**: All data anonymized before API transmission
 5. **Reproducibility**: Deterministic seeding, test coverage, and validation checks
@@ -724,7 +666,7 @@ The framework is suitable for production deployment in customer intent assessmen
 
 1. **Top-k Sampling**: Fan et al., "Top-k Off-the-Shelf Babel-Fish Machine Translation Post-Editing", 2021
 2. **Calibration**: Guo et al., "On Calibration of Modern Neural Networks", ICML 2017
-3. **Bootstrap Confidence Intervals**: Efron & Tibshirani, "An Introduction to the Bootstrap", 1993
+3. **Bootstrap Intervals**: Efron & Tibshirani, "An Introduction to the Bootstrap", 1993
 4. **Cohen's Kappa**: Cohen, "A Coefficient of Agreement for Nominal Scales", Educational and Psychological Measurement, 1960
 5. **Mann-Whitney U / AUC**: Mann & Whitney, "On a Test of Whether One of Two Random Variables is Stochastically Larger than the Other", Annals of Mathematical Statistics, 1947
 6. **Brier Score**: Brier, "Verification of Forecasts Expressed in Terms of Probability", Monthly Weather Review, 1950
