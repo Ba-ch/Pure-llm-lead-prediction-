@@ -614,6 +614,29 @@ The deployed app URL will be:
 
 ---
 
+## Article results
+
+Open **Results** after scoring or importing results in **Scoring**. Dataset, provider and model selectors switch between separate runs in this browser session. New runs record the source filename. For older exports the import filename identifies the dataset when available. Refreshing the app clears the session history, so save scoring exports for later use.
+
+**Conversation results** opens first, directly below the run selectors. Search, filter, page through transcripts or download individual results. Collapse the table to reach **Main results**. Table filters do not change the article sample.
+
+**Main results** shows counts, shared performance, paired comparisons, confusion matrix, per-class quality, cascade decisions, changed conversations and error distances. The **Row-normalized** toggle also applies to the two matrices in **Supporting analyses** and to manuscript downloads.
+
+Each figure has SVG and 300 dpi PNG downloads. Each report table has CSV and JSON downloads. Markdown and LaTeX use the active matrix view and omit IDs, the full sensitivity grid and screen-only indicators. LaTeX requires the booktabs and graphicx packages. Changed-conversation CSV and JSON files contain IDs, so review them before sharing. See [article changes and verification](docs/article/README.md) for the calculation conventions, tests and screenshots.
+
+### Data and verification
+
+`computeFinalEvaluation(rows, config)` accepts successful application rows with both method results, or compact `EvaluationConversation` records with codes 0 (cold), 1 (warm) and 2 (hot). Compact records should provide the fixed reference decision and step. Include the original `digit` and `abc` objects to replay every soft vote. For hot detection alone, compact rows can provide `score` (0–100) and `pHot` (0–1). Optional `human2` and `biasClass` supply the second reviewer and the remapped opposite-order prediction. Unavailable evidence is never inferred from the predicted class.
+
+The private 61-row regression can be run with a scoring export, with original conversation text unchecked. Use the ignored path `tests/fixtures/results-61.json` or set an explicit path in PowerShell.
+
+```powershell
+$env:FINAL_EVALUATION_61 = 'C:\path\to\results.json'
+npm.cmd test -- tests/finalEvaluation.regression.test.ts
+```
+
+The regression checks nine standalone figures at three decimals. It skips when the default fixture is absent and fails if an explicitly configured file cannot be read.
+
 ## Security & Privacy
 
 - **API key stored in sessionStorage by default** (cleared on tab close)

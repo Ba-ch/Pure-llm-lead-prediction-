@@ -18,6 +18,9 @@ const letterMass = field('Class range probability mass (Method 2)', 'Renormalize
 
 export const FIELD_HELP: Record<string, FieldHelp> = {
   connection: field('Saved connection', 'Select a saved model and endpoint to use for scoring.'),
+  dataset: field('Dataset', 'The input file for this run. Only one dataset is evaluated at a time.'),
+  reportProvider: field('Provider', 'Select one provider within the current dataset.'),
+  reportRun: field('Model and run', 'Choose a scoring run. Repeated runs remain separate.'),
   provider: field('Provider', 'The service that receives the conversation and returns token probabilities.', 'openai, vertex_gemini, ollama'),
   baseUrl: field('Base URL', 'The web address of the service that runs your model.', 'HTTP or HTTPS', 'http://localhost:11434'),
   model: field('Model name', 'The exact model name or tag recognized by the provider.', '', 'gemma3:4b'),
@@ -129,6 +132,46 @@ export const FIELD_HELP: Record<string, FieldHelp> = {
   meanProbability: field('Mean probability', 'The average estimated likelihood of hot for a group of similar predictions.', probability),
   histogram: field('Intent score distribution', 'Counts conversations in each ten-point interval of the intent score.'),
   classCounts: field('Class distribution', 'Counts conversations assigned to each class.'),
+  system: field('System', 'The source of a prediction or label. The majority baseline always predicts the most frequent human class in the comparison.'),
+  n: field('n', 'Number of conversations used for this result. Each comparison uses the same labeled decisions for both systems.'),
+  runNumber: field('Run', 'Run number in this dataset’s session history.'),
+  tableN: field('Table n', 'Number of cases covered by this table.'),
+  bootstrapMean: field('Mean difference', 'Average of the differences between Method 1 and Method 2 across the defined paired bootstrap draws.'),
+  omitted: field('Omitted draws', 'Bootstrap draws left out because the measure was undefined.'),
+  minimum: field('Minimum', 'Lowest value observed across the settings tested.'),
+  maximum: field('Maximum', 'Highest value observed across the settings tested.'),
+  spread: field('Range', 'Difference between the largest and smallest values.'),
+  reference: field('Fixed setting', 'Value at the reference margin cutoff and vote weight.'),
+  location: field('Position', 'Whether the reference value is inside the observed range or at either edge.'),
+  metric: field('Measure', 'The measure being estimated or compared. All kappa values use quadratic weights.'),
+  point: field('Estimate', 'The observed value on the original sample. For paired differences a positive value favors the final class.'),
+  lo: field('CI lower', 'The lower end of the bootstrap interval.'),
+  hi: field('CI upper', 'The upper end of the bootstrap interval.'),
+  excludesZero: field('CI excludes 0', 'True when the entire interval for the paired difference lies above or below zero.'),
+  coldValue: field('Cold', 'Count or row share assigned to cold.'),
+  warmValue: field('Warm', 'Count or row share assigned to warm.'),
+  hotValue: field('Hot', 'Count or row share assigned to hot.'),
+  precision: field('Precision', 'Among predictions of this class, the share confirmed by a human.', probability),
+  recall: field('Recall', 'Among conversations labeled with this class, the share correctly identified.', probability),
+  f1: field('F1', 'Balances precision and recall. A class with no human examples or no predictions receives zero.', probability),
+  support: field('Support', 'Number of conversations assigned this class by the human reviewer.'),
+  distance: field('Error distance', 'Exact matches have no error, adjacent classes are one step apart and distant classes are two steps apart.'),
+  share: field('Share', 'Fraction of labeled decisions in this category.', probability),
+  correct: field('Correct', 'Number of predictions matching the human label.'),
+  category: field('Change', 'A correction fixes an error and a degradation introduces one. A changed prediction can also remain wrong.'),
+  ids: field('Conversation IDs', 'Identifiers in the same order as the scored rows.'),
+  changed: field('Changed', 'Final decisions that differ from the fixed reference, including unlabeled conversations.'),
+  missingVotes: field('Unavailable votes', 'Number of decisions that cannot be replayed or compared without the original class probabilities.'),
+  scope: field('Group', 'All labeled conversations or just those where the two methods disagree by one class.'),
+  bin: field('Margin bin', 'Low is below the margin cutoff. High includes the cutoff and all larger margins.'),
+  excluded: field('Excluded', 'Rows without successful results for both methods.'),
+  labeledCount: field('Labeled', 'Successful conversations with a human label, including those sent to review.'),
+  compared: field('Compared', 'Labeled conversations with a final class, used for paired comparisons.'),
+  reviews: field('Reviews', 'Successful conversations sent to manual review.'),
+  majority: field('Majority', 'Most common human label on the shared comparison rows.'),
+  seed: field('Seed', 'Starting number used to repeat the same random draws.'),
+  resamples: field('Resamples', 'Number of repeated samples drawn with replacement to calculate the intervals.'),
+  intervalLevel: field('Interval level', 'Share of the bootstrap distribution covered by the interval.'),
   count: field('Count', 'How many conversations are in the group.'),
   prediction: field('Prediction', 'The class assigned by the method selected above.', classes),
   name: field('Field name', 'The identifier used in the app or export.'),
@@ -143,6 +186,9 @@ for (const name of ['cold', 'warm', 'hot']) {
   FIELD_HELP[`p${suffix}`] = field(`${suffix} (Method 2)`, `Renormalized probability of ${name} from the letters A, B and C. The three class probabilities add up to one.`, probability);
   FIELD_HELP[`p_${name}`] = FIELD_HELP[`p${suffix}`];
   FIELD_HELP[`class_prob_${name}`] = FIELD_HELP[name];
+}
+for (const key of ['tau', 'w', 'mu', 'n', 'seed', 'resamples', 'excluded', 'labeledCount', 'compared', 'reviews', 'majority', 'intervalLevel']) {
+  FIELD_HELP['report_' + key] = FIELD_HELP[key];
 }
 for (let digit = 0; digit < 10; digit++) {
   FIELD_HELP[`p_digit_${digit}`] = field(`Digit ${digit}`, `Renormalized probability of digit ${digit} among all digit candidates.`, probability);

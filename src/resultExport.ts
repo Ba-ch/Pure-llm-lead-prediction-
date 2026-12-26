@@ -1,4 +1,4 @@
-import { DEFAULT_FUSION_PARAMS, FUSION_VALIDATED, fuseCascade, isFusionParams } from './fusion';
+import { DEFAULT_FUSION_PARAMS, fuseCascade, isFusionParams } from './fusion';
 import { DEFAULT_MU, isMu } from './ablation';
 import { dataDictionary } from './fieldHelp';
 import { positionBias } from './positionBias';
@@ -85,17 +85,17 @@ export function exportResultsJson(results: readonly RowResult[], includeOriginal
   return JSON.stringify(payload, (key, value) => key === 'fusionRule' || (key === 'textOriginal' && !includeOriginal) ? undefined : value, 2);
 }
 
-export function downloadDictionary(): void {
-  downloadBlob('data-dictionary.csv', toCsv(dataDictionary()));
+export function downloadDictionary(filename = 'data-dictionary.csv'): void {
+  downloadBlob(filename, toCsv(dataDictionary()));
 }
 
-export function downloadResultsCsv(rows: readonly RowResult[], options?: { includeOriginal: boolean }): void {
-  downloadBlob(options ? 'results-detailed.csv' : 'results.csv', exportResultsCsv(rows, options));
-  downloadDictionary();
+export function downloadResultsCsv(rows: readonly RowResult[], options?: { includeOriginal: boolean }, filename?: string): void {
+  downloadBlob(filename ?? (options ? 'results-detailed.csv' : 'results.csv'), exportResultsCsv(rows, options));
+  downloadDictionary(filename?.replace(/\.csv$/, '_dictionary.csv'));
 }
 
 /** Read current exports and earlier arrays. Rebuild old method fields from saved probabilities. */
-export function importResultsJson(text: string): RowResult[] {
+export function importResultsJson(text: string, sourceName?: string): RowResult[] {
   const payload: unknown = JSON.parse(text);
   const data: unknown = payload && typeof payload === 'object' && 'results' in payload ? payload.results : payload;
   const rows = data as RowResult[];
@@ -125,10 +125,11 @@ export function importResultsJson(text: string): RowResult[] {
           !Number.isFinite(thresholds?.high) || typeof model !== 'string' ||
           !['openai', 'vertex_gemini', 'ollama'].includes(provider)) throw fail();
       result.run = {
+        dataset: typeof run.dataset === 'string' && run.dataset.trim() ? run.dataset : sourceName,
         model, provider, thresholds: { low: thresholds.low, high: thresholds.high }, abcOrder,
         fusionParams: fusionParams ? { tau: fusionParams.tau, w: fusionParams.w } : { ...DEFAULT_FUSION_PARAMS },
         mu: mu ?? DEFAULT_MU,
-        fusionValidated: fusionParams ? run.fusionValidated === true : FUSION_VALIDATED,
+        fusionValidated: typeof run.fusionValidated === 'boolean' ? run.fusionValidated : undefined,
         rowsToScore, N, temperature, max_tokens, logprobs, top_logprobs
       };
     }

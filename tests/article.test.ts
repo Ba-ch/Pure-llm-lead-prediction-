@@ -1,0 +1,191 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import Papa from 'papaparse';
+import fixture from '../docs/article/illustration.json';
+import before from '../docs/article/before-values.json';
+import { importResultsJson } from '../src/resultExport';
+import { computeFinalEvaluation, type IntervalAudit } from '../src/finalEvaluation';
+import { checkReport } from '../src/articleChecks';
+import { ablationReport, equalPredictions, groupRuns, providerComparison } from '../src/articleRuns';
+import { displayCell, reportTables, sensitivitySummary, type ReportContext } from '../src/finalEvaluationReport';
+import { reportCsv, reportJson, manuscript, fileName } from '../src/articleExports';
+import { RARE_CLASS_N, SMALL_SAMPLE_N } from '../src/articleConfig';
+import { renderResults } from '../src/ui/results';
+import { state } from '../src/ui/state';
+import { CLASSES, type ClassName, type RowResult } from '../src/types';
+import { scoreFromDigits } from '../src/scoring';
+import { printPng } from '../src/ui/figureExport';
+
+const saved = importResultsJson(JSON.stringify(fixture));
+const original = { ...state };
+afterEach(() => { Object.assign(state, original); vi.restoreAllMocks(); });
+
+function example(id: number, human: ClassName | undefined, m1: ClassName, m2 = m1): RowResult {
+  const probs = Array<number>(10).fill(0);
+  probs[{ cold: 1, warm: 5, hot: 8 }[m1]] = 1;
+  return { ...saved[0], id: String(id), label: human,
+    digit: scoreFromDigits(probs, saved[0].run!.thresholds),
+    abc: { pCold: Number(m2 === 'cold'), pWarm: Number(m2 === 'warm'), pHot: Number(m2 === 'hot'),
+      classRangeMass: 1, classPredicted: m2 } };
+}
+const full = (n: number) => Array.from({length: n}, (_, i) => example(i, CLASSES[i % CLASSES.length], CLASSES[i % CLASSES.length]));
+function scenario(rows: RowResult[], more: RowResult[][] = []) {
+  vi.spyOn(console, 'info').mockImplementation(() => {});
+  state.results = rows;
+  state.resultSets = [...more, rows];
+  const host = document.createElement('div');
+  renderResults(host);
+  const peers = groupRuns(state.resultSets);
+  const group = peers.at(-1)!;
+  const audit: IntervalAudit = new Map();
+  const result = computeFinalEvaluation(group.rows, {}, audit);
+  const context: ReportContext = { group, peers, audit };
+  const tables = reportTables(result, context);
+  const checks = checkReport(result, tables, context);
+  expect(checks.warnings).toEqual([]);
+  const find = (id: string) => host.querySelector<HTMLElement>(`[data-table="${id}"]`);
+  expect(new Set(tables.map(t => t.id)).size).toBe(tables.length);
+  const md = manuscript(result, tables, group, 'md');
+  const tex = manuscript(result, tables, group, 'tex');
+  expect(md + tex).not.toMatch(/provisional|sensitivity grid|View IDs/i);
+  expect(tex).toContain('\\toprule');
+  for (const t of tables) {
+    expect(t.rows.length).toBeGreaterThan(0);
+    const json = reportJson(result, t, group);
+    const csv = reportCsv(result, t, group);
+    expect(json + csv).not.toMatch(/provisional/i);
+    const csvRows = Papa.parse<Record<string, string>>(csv, { header: true, skipEmptyLines: true }).data;
+    const jsonRows = JSON.parse(json).rows;
+    const section = find(t.id);
+    if (t.section === 'download') { expect(section).toBeNull(); continue; }
+    expect(section?.querySelector('.article-caption')?.textContent).toContain('n = ' + t.n);
+    const selected = t.view === 'normalized' ? manuscript(result, tables, group, 'md', 'normalized') : md;
+    expect(selected).toContain(t.title);
+    expect(section?.querySelectorAll('tbody tr')).toHaveLength(t.rows.length);
+    t.rows.forEach((row, i) => t.columns.forEach((key, j) => {
+      if (key === 'ids') return;
+      const value = displayCell(t, row, key);
+      expect(csvRows[i][key]).toBe(value);
+      expect(jsonRows[i][key]).toBe(value);
+      expect(section!.querySelectorAll('tbody tr')[i].querySelectorAll('td')[j].textContent).toContain(value);
+      expect(selected).toContain(value);
+    }));
+  }
+  for (const svg of host.querySelectorAll('svg')) {
+    expect(svg.textContent).toContain(group.dataset);
+    expect(svg.textContent).toContain(group.provider);
+    expect(svg.textContent).toContain('n = ');
+    for (const text of svg.querySelectorAll('text')) expect(Number(text.getAttribute('font-size'))).toBeGreaterThanOrEqual(10 * 96 / 72);
+  }
+  return { host, tables, result, find, checks, context };
+}
+
+describe('Article scenarios', () => {
+  it('1. full coverage hides redundant analyses, review steps and the coverage column', () => {
+    const { tables, find, host } = scenario(full(12));
+    expect(find('standalone')).toBeNull();
+    expect(tables.every(t => !t.columns.includes('coverage'))).toBe(true);
+    expect(find('steps')?.querySelector('tbody')?.textContent).not.toContain('review');
+    const first = host.querySelector('#report-content > :first-child');
+    expect(first?.matches('details[open]')).toBe(true);
+    expect(first?.querySelector('summary')?.textContent).toBe('Conversation results');
+    expect(first?.querySelector('#r-table')).toBeTruthy();
+    expect(host.querySelectorAll('#r-final-eval details[open]')).toHaveLength(0);
+    expect(host.querySelectorAll('[data-table="sensitivity-grid"]')).toHaveLength(0);
+  });
+  it('2. reviews stay in coverage and change the standalone row set', () => {
+    const { result, find, host } = scenario([...full(6), example(7, 'cold', 'cold', 'hot')]);
+    expect(result.overall.final.coverage).toBe(6 / 7);
+    expect(find('standalone')).toBeTruthy();
+    expect(find('overall')?.textContent).toContain('Coverage');
+    expect(host.textContent).toContain('coverage denominator');
+    expect(find('steps')?.textContent).toContain('review');
+  });
+  it('3. mixed labeling keeps prediction counts and labeled accuracy separate', () => {
+    const { result, find, host } = scenario([...full(5), example(5, undefined, 'cold')]);
+    expect(result.metadata).toMatchObject({ n: 6, compared: 5 });
+    expect(host.textContent).toContain('Unlabeled conversations (n = 1)');
+    expect(find('standalone')).toBeNull();
+    const empty = scenario([example(1, undefined, 'hot')]);
+    expect(empty.find('overall')).toBeNull();
+    expect(empty.find('per-class')).toBeNull();
+  });
+  it('4. human support zero and a never-predicted class give distinct explanations', () => {
+    const { find, host } = scenario([example(1, 'cold', 'warm'), example(2, 'warm', 'warm')]);
+    expect(find('per-class')!.querySelectorAll('[title="No case in this class."]')).toHaveLength(3);
+    expect(find('per-class')!.querySelector('[title="No prediction in this class."]')).toBeTruthy();
+    expect(find('hot')!.querySelectorAll('[title="No case in this class."]')).toHaveLength(6);
+    expect(host.textContent).toMatch(/omitted .* undefined bootstrap draws/);
+  });
+  it('5. rare support adds a note to each affected metric', () => {
+    const { find } = scenario(full((RARE_CLASS_N - 1) * CLASSES.length));
+    expect(find('per-class')!.querySelectorAll('.rare-case')).toHaveLength(9);
+    expect(find('hot')!.querySelectorAll('.rare-case')).toHaveLength(6);
+  });
+  it('6. sample warning tracks the comparison denominator on both sides of the cutoff', () => {
+    expect(scenario(full(SMALL_SAMPLE_N - 1)).host.querySelector('.status.warn')).toBeTruthy();
+    expect(scenario(full(SMALL_SAMPLE_N + 1)).host.querySelector('.status.warn')).toBeNull();
+  });
+  it('7. compares every vector, including systems with identical aggregate scores but different decisions', () => {
+    const { result, find } = scenario(full(9));
+    expect(find('ablations')?.textContent).toContain('same predictions');
+    const variants = ablationReport(full(9), result.metadata);
+    expect(variants.notes.length).toBe(variants.rows.length * (variants.rows.length - 1) / 2);
+    expect(equalPredictions({ left: ['cold','warm'], right: ['warm','cold'] })).toEqual([]);
+    const mixed = [example(1, 'hot','hot','cold'), example(2,'warm','cold','warm')];
+    const near = (id: number, probs: number[], m2: ClassName) =>
+      ({ ...example(id, 'warm', 'warm', m2), digit: scoreFromDigits(probs, { low: 33, high: 66 }) });
+    mixed.push(near(3, [0,0,0,1,0,0,0,0,0,0], 'cold'), near(4, [0.5,0,0,0,0,0,0,0,0,0.5], 'hot'));
+    expect(scenario(mixed).find('ablations')!.textContent).not.toContain('same predictions');
+  });
+  it('8. majority note appears only for strictly higher accuracy', () => {
+    expect(scenario(full(6)).find('overall')!.textContent).not.toContain('class imbalance');
+    const { find } = scenario([example(1,'cold','warm'), example(2,'cold','hot'), example(3,'hot','cold')]);
+    expect(find('overall')!.textContent).toContain('class imbalance');
+    expect(find('overall')!.textContent).toContain('Majority baseline (cold)');
+  });
+  it('9. empty analyses and single-setting sensitivity are hidden', () => {
+    const { result, find } = scenario(full(4));
+    expect(find('raters')).toBeNull();
+    expect(find('position-bias')).toBeNull();
+    expect(sensitivitySummary({...result, sensitivity: result.sensitivity.slice(0,1)})).toEqual([]);
+  });
+  it('10. selectors isolate datasets and providers and compare only shared labeled IDs', () => {
+    const other = full(6).map(r => ({...r, run:{...r.run!, dataset:'Another file'}}));
+    const second = full(2).map(r => ({...r, run:{...r.run!, provider:'ollama' as const}}));
+    const { host, context, result } = scenario(full(4), [other,second]);
+    expect(result.metadata.n).toBe(4);
+    expect(providerComparison(context.peers, context.group).map(v => v.n)).toEqual([2,2]);
+    const dataset = host.querySelector<HTMLSelectElement>('#report-dataset')!;
+    dataset.value = 'Another file';
+    dataset.dispatchEvent(new Event('change'));
+    expect(host.querySelector('[data-table="providers"]')).toBeNull();
+    expect(host.querySelector('.article-totals strong')?.textContent).toBe('6');
+    expect(fileName(context.group, 4, 'overall','csv')).toContain('_openai_overall_n4.csv');
+  });
+});
+
+it('reproduces every stored pre-rework statistic and interval and identifies the former bootstrap mean', () => {
+  const { result, checks, tables, context } = scenario(saved);
+  expect(result).toEqual(before);
+  expect(checks.footnotes.some(note => note.includes('bootstrap mean'))).toBe(true);
+  vi.spyOn(console,'warn').mockImplementation(() => {});
+  tables.find(t => t.id === 'overall')!.rows[0].macroF1 = 'mismatched estimate';
+  expect(checkReport(result, tables, context).warnings.some(message => message.includes('mismatched estimate'))).toBe(true);
+  result.matrices.final.raw[0][0]++;
+  result.cascade.byStep[0].correct = result.metadata.n + 1;
+  result.distributions.human.cold++;
+  result.cascade.steps[0].count++;
+  expect(checkReport(result, tables, context).warnings.length).toBeGreaterThanOrEqual(5);
+});
+
+it('writes a single 300 dpi physical size chunk', async () => {
+  const data = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgQIA60e8WQAAAABJRU5ErkJggg=='), c => c.charCodeAt(0));
+  const file = printPng(data);
+  const reader = new FileReader();
+  const result = new Promise<ArrayBuffer>(resolve => { reader.onload = () => resolve(reader.result as ArrayBuffer); });
+  reader.readAsArrayBuffer(file);
+  const bytes = new Uint8Array(await result);
+  const index = String.fromCharCode(...bytes).indexOf('pHYs');
+  expect(index).toBeGreaterThan(0);
+  expect(new DataView(bytes.buffer).getUint32(index + 4)).toBe(Math.round(300 / 0.0254));
+});

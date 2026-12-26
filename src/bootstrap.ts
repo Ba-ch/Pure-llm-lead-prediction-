@@ -12,7 +12,8 @@ export function bootstrapCI(
   stat: (indices: Uint32Array) => number,
   B = 1000,
   seed = 42,
-  alpha = 0.05
+  alpha = 0.05,
+  onOmitted?: (count: number) => void
 ): CI {
   if (n === 0) return { mean: NaN, lo: NaN, hi: NaN };
   const rnd = mulberry32(seed);
@@ -23,6 +24,7 @@ export function bootstrapCI(
     vals[b] = stat(idx);
   }
   const sorted = Array.from(vals).filter(v => !isNaN(v)).sort((a, b) => a - b);
+  onOmitted?.(B - sorted.length);
   if (!sorted.length) return { mean: NaN, lo: NaN, hi: NaN };
   const lo = sorted[Math.max(0, Math.floor((alpha / 2) * sorted.length))];
   const hi = sorted[Math.min(sorted.length - 1, Math.ceil((1 - alpha / 2) * sorted.length) - 1)];
@@ -40,7 +42,8 @@ export function pairedBootstrapDiff(
   statB: (idx: Uint32Array) => number,
   B = 1000,
   seed = 42,
-  alpha = 0.05
+  alpha = 0.05,
+  onOmitted?: (count: number) => void
 ): CI {
   if (n === 0) return { mean: NaN, lo: NaN, hi: NaN };
   const rnd = mulberry32(seed);
@@ -51,6 +54,7 @@ export function pairedBootstrapDiff(
     diffs[b] = statA(idx) - statB(idx);
   }
   const sorted = Array.from(diffs).filter(v => !isNaN(v)).sort((a, b) => a - b);
+  onOmitted?.(B - sorted.length);
   if (!sorted.length) return { mean: NaN, lo: NaN, hi: NaN };
   const lo = sorted[Math.max(0, Math.floor((alpha / 2) * sorted.length))];
   const hi = sorted[Math.min(sorted.length - 1, Math.ceil((1 - alpha / 2) * sorted.length) - 1)];

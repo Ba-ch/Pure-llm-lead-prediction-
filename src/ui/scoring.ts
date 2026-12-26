@@ -14,7 +14,7 @@ import { abcFromLogprobs, InvalidConversationError, scoreDigit, scoreFromDigits 
 import type { AbcResult, DigitResult, RowResult, ScoringRunDetails } from '../types';
 import { downloadBlob } from '../csv';
 import { downloadDictionary, downloadResultsCsv, exportResultsJson, importResultsJson } from '../resultExport';
-import { state } from './state';
+import { rememberResults, state } from './state';
 
 /** The Data tab can replace the loaded rows while the Scoring form stays mounted. */
 export function refreshScoringRows(host: HTMLElement): void {
@@ -141,7 +141,7 @@ export function renderScoring(host: HTMLElement): void {
     const f = (ev.target as HTMLInputElement).files?.[0];
     if (!f) return;
     try {
-      state.results = importResultsJson(await f.text());
+      rememberResults(importResultsJson(await f.text(), f.name));
       status.textContent = `${state.results.length} results imported.`;
       showDetails();
     } catch (error) {
@@ -162,7 +162,7 @@ export function renderScoring(host: HTMLElement): void {
       downloadBlob('results.json', exportResultsJson(state.results, includeOriginal), 'application/json');
     }
   }
-  $('s-dictionary').onclick = downloadDictionary;
+  $('s-dictionary').onclick = () => downloadDictionary();
   $('s-export-csv').onclick = () => downloadResults('csv');
   $('s-export').onclick = () => downloadResults('json');
   $('s-clear-cache').onclick = async () => {
@@ -224,6 +224,7 @@ export function renderScoring(host: HTMLElement): void {
     const promptAbc = abcPrompt;
     const order: 'abc' | 'cba' = state.invertAbc ? 'cba' : 'abc';
     const run: ScoringRunDetails = {
+      dataset: state.dataset,
       provider: settings.provider ?? 'openai',
       model: settings.model,
       thresholds: { low, high },
@@ -309,7 +310,7 @@ export function renderScoring(host: HTMLElement): void {
       bar.style.width = pct + '%'; txt.textContent = `${done} / ${t}`;
     }, ctrl);
 
-    state.results = out.filter((r): r is RowResult => !(r instanceof Error));
+    rememberResults(out.filter((r): r is RowResult => !(r instanceof Error)));
     const invalid = state.results.filter(row => row.status === 'invalid').length;
     const errors = state.results.filter(row => row.status === 'error').length;
     status.innerHTML = `<div class="status ${invalid || errors ? 'warn' : 'ok'}">

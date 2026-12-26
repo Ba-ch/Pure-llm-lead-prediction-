@@ -239,6 +239,7 @@ export function renderData(host: HTMLElement): void {
         label2: labels2[i] ?? undefined
       };
     });
+    state.dataset = fileInput.files?.[0]?.name;
     state.rows = rows;
     count.textContent = `${rows.length} rows ready for scoring`;
 

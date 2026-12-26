@@ -125,7 +125,7 @@ it('shows help on all result columns and selectively elsewhere', () => {
     expect(column.querySelectorAll('.help-icon')).toHaveLength(1);
     expect(column.getAttribute('scope')).toBe('col');
   }
-  for (const name of ['auc', 'interval', 'confusionMatrix', 'kappaQuadratic', 'digit.classRangeMass', 'abc.classRangeMass']) {
+  for (const name of ['auc', 'digit.classRangeMass', 'abc.classRangeMass']) {
     expect(host.querySelectorAll(`[data-field="${name}"]`)).toHaveLength(1);
   }
   const button = host.querySelector<HTMLButtonElement>('[data-field="margin"]')!;

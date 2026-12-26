@@ -15,6 +15,8 @@ export interface DataRow {
 }
 
 export interface AppState {
+  dataset?: string;
+  resultSets: RowResult[][];
   connection: LlmConnection;
 
   rows: DataRow[];
@@ -42,9 +44,16 @@ export const state: AppState = {
   invertAbc: false,
   customSystem: null,
   customSystemVersion: 'v1',
+  resultSets: [],
   results: []
 };
 
 export function hydrateSettings(): void {
   state.connection = loadConnections()[0] ?? defaultConnection();
+}
+
+/** Session history keeps independent runs available when a new file is loaded or scored. */
+export function rememberResults(rows: RowResult[]) {
+  state.results = rows;
+  if (rows.length) state.resultSets = [...state.resultSets, rows];
 }

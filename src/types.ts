@@ -62,6 +62,7 @@ export interface FusionResult {
 }
 
 export interface ScoringRunDetails {
+  dataset?: string;
   model: string;
   provider: LlmProvider;
   thresholds: Thresholds;
