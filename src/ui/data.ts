@@ -2,7 +2,7 @@
 import Papa from 'papaparse';
 import * as XLSX from 'xlsx';
 import { anonymise, DEFAULT_ANON, validateCustomPatterns } from '../anonymize';
-import { DEFAULT_SYNONYMS, normaliseLabels, parseConversation, formatConversation } from '../parse';
+import { DEFAULT_SYNONYMS, normaliseLabels, parseConversation, formatConversation, type LabelSynonyms } from '../parse';
 import type { ClassName } from '../types';
 import { CLASSES } from '../types';
 import { state, type DataRow } from './state';
@@ -71,12 +71,14 @@ export function renderData(host: HTMLElement): void {
       </div>
 
       <div class="panel">
-        <h3>Label synonyms (cold / warm / hot)</h3>
+        <h3>Human label mapping</h3>
+        <p id="d-syn-help">Enter comma-separated labels for each class. The mapping applies to both label columns and ignores capitalization and spaces. Clear a field to restore its default labels.</p>
         <div class="grid">
-          <div><label>cold</label><input id="d-syn-cold" type="text" /></div>
-          <div><label>warm</label><input id="d-syn-warm" type="text" /></div>
-          <div><label>hot</label><input id="d-syn-hot" type="text" /></div>
+          <div><label for="d-syn-cold">Cold</label><input id="d-syn-cold" type="text" aria-describedby="d-syn-help" /></div>
+          <div><label for="d-syn-warm">Warm</label><input id="d-syn-warm" type="text" aria-describedby="d-syn-help" /></div>
+          <div><label for="d-syn-hot">Hot</label><input id="d-syn-hot" type="text" aria-describedby="d-syn-help" /></div>
         </div>
+        <div id="d-syn-error" role="status"></div>
       </div>
 
       <div class="row">
@@ -111,6 +113,7 @@ export function renderData(host: HTMLElement): void {
   const synCold = $<HTMLInputElement>('d-syn-cold');
   const synWarm = $<HTMLInputElement>('d-syn-warm');
   const synHot = $<HTMLInputElement>('d-syn-hot');
+  const synError = $<HTMLDivElement>('d-syn-error');
   const dist = $<HTMLDivElement>('d-dist');
   const distBody = $<HTMLDivElement>('d-dist-body');
   const preview = $<HTMLDivElement>('d-preview');
@@ -159,6 +162,8 @@ export function renderData(host: HTMLElement): void {
   };
 
   $('d-load').onclick = () => {
+    synError.className = '';
+    synError.textContent = '';
     if (!table) { errors.innerHTML = `<div class="status err">Import a file first.</div>`; return; }
     const patterns = anonCustom.value.split('\n').map(l => l.trim()).filter(Boolean);
     const regexErrs = validateCustomPatterns(patterns);
@@ -169,39 +174,51 @@ export function renderData(host: HTMLElement): void {
     } else {
       anonErr.innerHTML = '';
     }
-    state.anon = { emails: anonEmail.checked, phones: anonPhone.checked, customPatterns: patterns };
-    state.synonyms = {
-      cold: synCold.value.split(',').map(s => s.trim()).filter(Boolean),
-      warm: synWarm.value.split(',').map(s => s.trim()).filter(Boolean),
-      hot:  synHot.value.split(',').map(s => s.trim()).filter(Boolean)
+    const readAliases = (input: HTMLInputElement, className: ClassName): string[] => {
+      const aliases = input.value.split(',').map(s => s.trim()).filter(Boolean);
+      return aliases.length ? aliases : DEFAULT_SYNONYMS[className];
     };
-    if (!state.synonyms.cold.length) state.synonyms.cold = DEFAULT_SYNONYMS.cold;
-    if (!state.synonyms.warm.length) state.synonyms.warm = DEFAULT_SYNONYMS.warm;
-    if (!state.synonyms.hot.length)  state.synonyms.hot  = DEFAULT_SYNONYMS.hot;
+    const synonyms: LabelSynonyms = {
+      cold: readAliases(synCold, 'cold'),
+      warm: readAliases(synWarm, 'warm'),
+      hot: readAliases(synHot, 'hot')
+    };
 
     const lim = parseInt(limit.value, 10);
-    state.limitN = (lim && lim > 0) ? lim : null;
+    const limitN = lim > 0 ? lim : null;
 
     const colT = colText.value;
     const colL = colLabel.value;
     const colL2 = colLabel2.value;
 
-    const rawRows = state.limitN ? table!.rows.slice(0, state.limitN) : table!.rows;
+    const rawRows = limitN ? table.rows.slice(0, limitN) : table.rows;
     const labelsRaw = colL ? rawRows.map(r => r[colL]) : [];
     const labels2Raw = colL2 ? rawRows.map(r => r[colL2]) : [];
-    const { labels, unknown } = normaliseLabels(labelsRaw, state.synonyms);
-    const { labels: labels2, unknown: unknown2 } = normaliseLabels(labels2Raw, state.synonyms);
+    let primary: ReturnType<typeof normaliseLabels>;
+    let secondary: ReturnType<typeof normaliseLabels>;
+    errors.replaceChildren();
+    try {
+      primary = normaliseLabels(labelsRaw, synonyms);
+      secondary = normaliseLabels(labels2Raw, synonyms);
+    } catch (e) {
+      synError.className = 'status err';
+      synError.textContent = (e as Error).message;
+      return;
+    }
+    const { labels, unknown } = primary;
+    const { labels: labels2, unknown: unknown2 } = secondary;
 
     if (unknown.length || unknown2.length) {
-      const list = [...unknown.map(u => `label row ${u.row}: « ${u.value} »`),
-                    ...unknown2.map(u => `label_2 row ${u.row}: « ${u.value} »`)]
+      const list = [...unknown.map(u => `label row ${u.row} — “${esc(u.value)}”`),
+                    ...unknown2.map(u => `label_2 row ${u.row} — “${esc(u.value)}”`)]
                     .slice(0, 50).join('<br>');
-      errors.innerHTML = `<div class="status err">Unknown labels (${unknown.length + unknown2.length}):<br>${list}</div>`;
+      errors.innerHTML = `<div class="status err">${unknown.length + unknown2.length} labels didn’t match. Add them under Human label mapping and click Load / refresh.<br>${list}</div>`;
       return;
-    } else {
-      errors.innerHTML = '';
     }
 
+    state.anon = { emails: anonEmail.checked, phones: anonPhone.checked, customPatterns: patterns };
+    state.synonyms = synonyms;
+    state.limitN = limitN;
     const rows: DataRow[] = rawRows.map((r, i) => {
       const raw = String(r[colT] ?? '');
       const turns = parseConversation(raw);

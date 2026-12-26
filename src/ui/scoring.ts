@@ -1,12 +1,13 @@
 /** « Scoring » tab: run both methods, show progress, cache results. */
 import v1Prompt from '../prompts/v1.txt?raw';
 import abcPrompt from '../prompts/abc.txt?raw';
-import { chatCompletion, LlmError, type ChatMessage } from '../llm';
+import { chatCompletion, validateLlmSettings, type ChatMessage } from '../llm';
 import { cacheGet, cacheKey, cachePut, cacheClear, sha256 } from '../cache';
 import { makeController, runLimited } from '../queue';
 import { abcFromLogprobs, fuse, scoreDigit } from '../scoring';
-import type { AbcResult, DigitResult, FusionRule, RowResult } from '../types';
+import type { AbcResult, DigitResult, FusionRule, RowResult, ScoringRunDetails } from '../types';
 import { downloadBlob } from '../csv';
+import { exportResultsCsv, exportResultsJson } from '../resultExport';
 import { state } from './state';
 
 export function renderScoring(host: HTMLElement): void {
@@ -56,12 +57,16 @@ export function renderScoring(host: HTMLElement): void {
           <button id="s-run">Start scoring</button>
           <button id="s-cancel" class="secondary" disabled>Cancel</button>
           <button id="s-clear-cache" class="secondary">Clear cache</button>
+          <button id="s-export-csv" class="secondary">Export detailed CSV</button>
           <button id="s-export" class="secondary">Export JSON</button>
           <label class="shrink" style="margin:0;">
             <input id="s-import" type="file" accept=".json" style="display:none" />
             <button id="s-import-btn" class="secondary" type="button">Import JSON</button>
           </label>
         </div>
+        <label class="checkbox-label">
+          <input id="s-include-original" type="checkbox" /> Include original conversation text in exports
+        </label>
         <div style="margin-top:12px">
           <div class="progress"><div id="s-progress-bar" style="width:0%"></div></div>
           <div id="s-progress-txt" style="font-size:12px;color:var(--muted);margin-top:4px"></div>
@@ -104,9 +109,20 @@ export function renderScoring(host: HTMLElement): void {
     state.results = json;
     status.innerHTML = `<div class="status ok">${json.length} results imported.</div>`;
   };
-  $('s-export').onclick = () => {
-    downloadBlob('results.json', JSON.stringify(state.results, null, 2), 'application/json');
-  };
+  function downloadResults(format: 'csv' | 'json'): void {
+    if (!state.results.length) {
+      status.innerHTML = '<div class="status warn">Run scoring or import results before exporting.</div>';
+      return;
+    }
+    const includeOriginal = $<HTMLInputElement>('s-include-original').checked;
+    if (format === 'csv') {
+      downloadBlob('results-detailed.csv', exportResultsCsv(state.results, { includeOriginal }));
+    } else {
+      downloadBlob('results.json', exportResultsJson(state.results, includeOriginal), 'application/json');
+    }
+  }
+  $('s-export-csv').onclick = () => downloadResults('csv');
+  $('s-export').onclick = () => downloadResults('json');
   $('s-clear-cache').onclick = async () => {
     await cacheClear();
     status.innerHTML = `<div class="status ok">Cache cleared.</div>`;
@@ -133,8 +149,14 @@ export function renderScoring(host: HTMLElement): void {
       status.innerHTML = `<div class="status err">No data. Import a file in the Data tab.</div>`;
       return;
     }
-    if (!state.settings.apiKey) {
-      status.innerHTML = `<div class="status err">API key missing (Settings tab).</div>`;
+    const settings = { ...state.connection.settings };
+    try {
+      validateLlmSettings(settings);
+    } catch (e) {
+      const message = document.createElement('div');
+      message.className = 'status err';
+      message.textContent = (e as Error).message;
+      status.replaceChildren(message);
       return;
     }
     runB.disabled = true; cancelB.disabled = false;
@@ -145,19 +167,28 @@ export function renderScoring(host: HTMLElement): void {
     const promptDigit = state.customSystem ?? v1Prompt;
     const promptAbc = abcPrompt;
     const order: 'abc' | 'cba' = state.invertAbc ? 'cba' : 'abc';
+    const run: ScoringRunDetails = {
+      provider: settings.provider ?? 'openai',
+      model: settings.model,
+      thresholds: { low, high },
+      fusionRule: state.fusionRule,
+      abcOrder: order
+    };
 
     const tasks: (() => Promise<RowResult>)[] = state.rows.map(r => async () => {
       const result: RowResult = {
         id: r.id,
-        excerpt: r.rawText.slice(0, 80).replace(/\s+/g, ' '),
+        excerpt: r.anonymised.slice(0, 80).replace(/\s+/g, ' '),
         textAnonymised: r.anonymised,
+        textOriginal: r.rawText,
+        run,
         label: r.label,
         label2: r.label2
       };
       try {
         // Digit method
         const dk = await cacheKey({
-          text: r.anonymised, model: state.settings.model, baseUrl: state.settings.baseUrl,
+          text: r.anonymised, model: settings.model, baseUrl: settings.baseUrl, topLogprobs: settings.topLogprobs,
           promptVersion: state.customSystemVersion, method: 'digit'
         });
         let dResult = await cacheGet<DigitResult>(dk);
@@ -166,19 +197,19 @@ export function renderScoring(host: HTMLElement): void {
             { role: 'system', content: promptDigit },
             { role: 'user', content: `<conversation>\n${r.anonymised}\n</conversation>` }
           ];
-          const resp = await chatCompletion(state.settings, msgs);
-          dResult = scoreDigit(resp.topLogprobs, state.thresholds);
+          const resp = await chatCompletion(settings, msgs);
+          dResult = scoreDigit(resp.topLogprobs, run.thresholds);
           await cachePut(dk, dResult);
         } else {
           // Re-apply thresholds (cheap): if thresholds changed, re-compute class/confidence
-          dResult = scoreDigitFromProbs(dResult, state.thresholds);
+          dResult = scoreDigitFromProbs(dResult, run.thresholds);
         }
         result.digit = dResult;
 
         // ABC method
         const abcPromptText = buildAbcPrompt(promptAbc, order);
         const ak = await cacheKey({
-          text: r.anonymised, model: state.settings.model, baseUrl: state.settings.baseUrl,
+          text: r.anonymised, model: settings.model, baseUrl: settings.baseUrl, topLogprobs: settings.topLogprobs,
           promptVersion: order === 'abc' ? 'abc' : 'abc-rev', method: 'abc', order
         });
         let aResult = await cacheGet<AbcResult>(ak);
@@ -187,21 +218,20 @@ export function renderScoring(host: HTMLElement): void {
             { role: 'system', content: abcPromptText },
             { role: 'user', content: `<conversation>\n${r.anonymised}\n</conversation>` }
           ];
-          const resp = await chatCompletion(state.settings, msgs);
+          const resp = await chatCompletion(settings, msgs);
           aResult = abcFromLogprobs(resp.topLogprobs, order);
           await cachePut(ak, aResult);
         }
         result.abc = aResult;
 
-        result.fusion = fuse(result.digit, result.abc, state.fusionRule);
+        result.fusion = fuse(result.digit, result.abc, run.fusionRule);
       } catch (e) {
-        const err = e as LlmError | Error;
-        result.error = err.message;
+        result.error = (e as Error).message;
       }
       return result;
     });
 
-    const out = await runLimited(tasks, state.settings.concurrency, (done, t) => {
+    const out = await runLimited(tasks, settings.concurrency, (done, t) => {
       const pct = Math.round((100 * done) / t);
       bar.style.width = pct + '%'; txt.textContent = `${done} / ${t}`;
     }, ctrl);
@@ -209,7 +239,6 @@ export function renderScoring(host: HTMLElement): void {
     state.results = out.filter((r): r is RowResult => !(r instanceof Error));
     const errCount = state.results.filter(r => r.error).length;
     console.log('[Scoring] Results saved to state:', state.results.length, 'rows');
-    console.log('[Scoring] First result:', state.results[0]);
     status.innerHTML = `<div class="status ${errCount ? 'warn' : 'ok'}">
       Done: ${state.results.length - errCount} success, ${errCount} errors.
     </div>`;
@@ -219,7 +248,15 @@ export function renderScoring(host: HTMLElement): void {
     const first = state.results[0];
     if (first) {
       sample.style.display = '';
-      sampleBody.innerHTML = renderSample(first);
+      if (first.error) {
+        const message = document.createElement('div');
+        message.className = 'status err';
+        message.textContent = first.error;
+        sampleBody.replaceChildren(message);
+      } else {
+        sampleBody.innerHTML = renderSample(first);
+        sampleBody.querySelector('[data-excerpt]')!.textContent = first.excerpt;
+      }
     }
   };
 }
@@ -243,7 +280,6 @@ function buildAbcPrompt(base: string, order: 'abc' | 'cba'): string {
 }
 
 function renderSample(r: RowResult): string {
-  if (r.error) return `<div class="status err">${r.error}</div>`;
   const d = r.digit!, a = r.abc!, f = r.fusion!;
   const probsBar = d.probs.map((p, i) =>
     `<div style="display:inline-block;width:9%;text-align:center;font-size:10px;color:var(--muted)">
@@ -253,7 +289,7 @@ function renderSample(r: RowResult): string {
   return `
     <div class="kv">
       <div class="k">id</div><div>${r.id}</div>
-      <div class="k">extrait</div><div>${r.excerpt}</div>
+      <div class="k">extrait</div><div data-excerpt></div>
       <div class="k">score 0-9 (méthode 1)</div><div>${d.score.toFixed(1)} / 100 — classe
         <span class="chip ${d.classPredicted}">${d.classPredicted}</span> — conf. ${(d.confidence * 100).toFixed(1)}%</div>
       <div class="k">chiffre top</div><div>${d.topDigit}</div>

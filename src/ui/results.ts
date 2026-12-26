@@ -5,7 +5,9 @@ import { accuracy, auc, brier, confusionMatrix, ece, kappaQuadratic, macroF1, ra
 import type { ClassName, FusionRule, RowResult } from '../types';
 import { CLASSES } from '../types';
 import { fuse } from '../scoring';
-import { toCsv, downloadBlob } from '../csv';
+import { downloadBlob } from '../csv';
+import { parseConversation } from '../parse';
+import { exportResultsCsv } from '../resultExport';
 import { state } from './state';
 
 Chart.register(...registerables);
@@ -41,8 +43,12 @@ export function renderResults(host: HTMLElement): void {
         <h3>Results table</h3>
         <div class="row">
           <button id="r-download">Download CSV</button>
+          <button id="r-download-details" class="secondary">Download detailed CSV</button>
           <span id="r-count" class="shrink" style="align-self:center;color:var(--muted)"></span>
         </div>
+        <label class="checkbox-label">
+          <input id="r-include-original" type="checkbox" /> Include original conversation text in the detailed CSV
+        </label>
         <div class="table-wrap" id="r-table"></div>
       </div>
 
@@ -55,39 +61,43 @@ export function renderResults(host: HTMLElement): void {
       </div>
 
       <div id="r-eval"></div>
+      <dialog id="r-conversation" class="conversation-dialog" aria-labelledby="r-conversation-title">
+        <div class="conversation-heading">
+          <h3 id="r-conversation-title"></h3>
+          <form method="dialog"><button class="secondary" autofocus>Close</button></form>
+        </div>
+        <h4>Conversation as scored</h4>
+        <div id="r-conversation-body"></div>
+        <details id="r-conversation-original" hidden>
+          <summary>Original conversation</summary>
+          <pre></pre>
+        </details>
+      </dialog>
     </section>
   `;
 
   const $ = <T extends HTMLElement>(id: string) => host.querySelector('#' + id) as T;
-  const results = state.results.filter(r => !r.error);
+  const rows = state.results;
+  const results = rows.filter(r => !r.error);
   const count = $<HTMLSpanElement>('r-count');
   count.textContent = `${results.length} scored, ${state.results.length - results.length} errors`;
 
   // Table
   const table = $<HTMLDivElement>('r-table');
-  table.innerHTML = renderTable(state.results);
+  table.innerHTML = renderTable(rows);
+  table.onclick = event => {
+    if (!(event.target instanceof Element)) return;
+    const button = event.target.closest<HTMLButtonElement>('button[data-conversation]');
+    if (!button) return;
+    const row = rows[Number(button.dataset.conversation)];
+    if (row) showConversation($<HTMLDialogElement>('r-conversation'), row);
+  };
 
   // Download
-  $('r-download').onclick = () => {
-    const rows = state.results.map(r => ({
-      id: r.id,
-      excerpt: r.excerpt,
-      score: r.digit?.score?.toFixed(2) ?? '',
-      class_digit: r.digit?.classPredicted ?? '',
-      confidence_digit: r.digit?.confidence?.toFixed(4) ?? '',
-      p_cold: r.abc?.pCold?.toFixed(4) ?? '',
-      p_warm: r.abc?.pWarm?.toFixed(4) ?? '',
-      p_hot:  r.abc?.pHot?.toFixed(4) ?? '',
-      class_abc: r.abc?.classPredicted ?? '',
-      confidence_abc: r.abc?.confidence?.toFixed(4) ?? '',
-      agreement: r.fusion?.agree ? 'yes' : 'no',
-      gap: r.fusion?.gap ?? '',
-      final_class: r.fusion?.finalClass ?? '',
-      label: r.label ?? '',
-      label_2: r.label2 ?? '',
-      error: r.error ?? ''
-    }));
-    downloadBlob('results.csv', toCsv(rows));
+  $('r-download').onclick = () => downloadBlob('results.csv', exportResultsCsv(rows));
+  $('r-download-details').onclick = () => {
+    const includeOriginal = $<HTMLInputElement>('r-include-original').checked;
+    downloadBlob('results-detailed.csv', exportResultsCsv(rows, { includeOriginal }));
   };
 
   try {
@@ -164,17 +174,22 @@ export function renderResults(host: HTMLElement): void {
 
 function renderTable(results: readonly RowResult[]): string {
   const head = `<table><thead><tr>
-    <th>id</th><th>excerpt</th>
+    <th>id</th><th>Conversation</th>
     <th class="num">score</th><th>class</th><th class="num">conf.</th>
     <th class="num">p_cold</th><th class="num">p_warm</th><th class="num">p_hot</th>
     <th>A/B/C</th><th>agree</th><th class="num">gap</th><th>final</th><th>label</th>
   </tr></thead><tbody>`;
-  const rows = results.map(r => {
-    if (r.error) return `<tr><td>${r.id}</td><td colspan="12" class="status err">${esc(r.error)}</td></tr>`;
+  const rows = results.map((r, index) => {
+    const id = esc(r.id);
+    const conversation = `<td>
+      <div class="excerpt">${esc(r.excerpt ?? '')}</div>
+      <button type="button" class="conversation-button" data-conversation="${index}" aria-haspopup="dialog" aria-label="View conversation for row ${id}">View conversation</button>
+    </td>`;
+    if (r.error) return `<tr><td>${id}</td>${conversation}<td colspan="11" class="status err">${esc(r.error)}</td></tr>`;
     const d = r.digit!, a = r.abc!, f = r.fusion!;
     return `<tr>
-      <td>${r.id}</td>
-      <td class="excerpt" title="${esc(r.excerpt)}">${esc(r.excerpt)}</td>
+      <td>${id}</td>
+      ${conversation}
       <td class="num">${d.score.toFixed(1)}</td>
       <td><span class="chip ${d.classPredicted}">${d.classPredicted}</span></td>
       <td class="num">${(d.confidence * 100).toFixed(0)}%</td>
@@ -189,6 +204,33 @@ function renderTable(results: readonly RowResult[]): string {
     </tr>`;
   }).join('');
   return head + rows + '</tbody></table>';
+}
+
+function showConversation(dialog: HTMLDialogElement, row: RowResult): void {
+  dialog.querySelector('#r-conversation-title')!.textContent = `Conversation for row ${row.id}`;
+  const body = dialog.querySelector('#r-conversation-body')!;
+  const turns = parseConversation(row.textAnonymised ?? '');
+  if (turns.length) {
+    const transcript = document.createElement('ol');
+    transcript.className = 'conversation-turns';
+    for (const turn of turns) {
+      const item = document.createElement('li');
+      const role = document.createElement('strong');
+      role.textContent = turn.role === 'bot' ? 'Bot' : 'User';
+      const message = document.createElement('p');
+      message.textContent = turn.content;
+      item.append(role, message);
+      transcript.append(item);
+    }
+    body.replaceChildren(transcript);
+  } else {
+    body.textContent = 'No transcript used for scoring is available for this row.';
+  }
+  const original = dialog.querySelector<HTMLDetailsElement>('#r-conversation-original')!;
+  original.open = false;
+  original.hidden = !row.textOriginal || row.textOriginal === row.textAnonymised;
+  original.querySelector('pre')!.textContent = original.hidden ? '' : row.textOriginal ?? '';
+  dialog.showModal();
 }
 
 function esc(s: string): string {

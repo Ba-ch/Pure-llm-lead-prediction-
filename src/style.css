@@ -52,6 +52,7 @@ input[type=text], input[type=password], input[type=number], input[type=url], sel
 textarea { resize: vertical; min-height: 60px; }
 input[type=file] { color: var(--muted); font-size: 12px; }
 input[type=checkbox] { accent-color: var(--accent); }
+.checkbox-label { display: flex; align-items: center; gap: 6px; margin: 0 0 10px; }
 
 button {
   padding: 8px 14px; background: var(--accent); color: white; border: none; border-radius: 6px;
@@ -112,3 +113,14 @@ pre { background: var(--panel-2); padding: 10px; border-radius: 6px; overflow-x:
 
 .excerpt { max-width: 400px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11px; }
 .excerpt:hover { white-space: normal; overflow: visible; }
+.conversation-button { background: transparent; color: var(--accent); padding: 3px 0; font-size: 12px; text-align: left; }
+.conversation-button:hover { text-decoration: underline; }
+.conversation-dialog { width: min(48rem, calc(100% - 2rem)); max-height: 85vh; padding: 20px; overflow: auto; background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 8px; }
+.conversation-dialog::backdrop { background: rgb(0 0 0 / 55%); }
+.conversation-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.conversation-heading h3 { margin: 0; }
+.conversation-dialog h4 { margin: 16px 0 8px; color: var(--muted); }
+.conversation-turns { list-style: none; display: grid; gap: 8px; padding: 0; margin: 0; }
+.conversation-turns li { padding: 8px 12px; background: var(--panel-2); border-radius: 6px; }
+.conversation-turns li p, .conversation-dialog pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.conversation-turns li p { margin: 4px 0 0; }

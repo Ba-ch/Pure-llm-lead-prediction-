@@ -1,4 +1,5 @@
 import type { ClassName, Turn } from './types';
+import { CLASSES } from './types';
 
 /**
  * Parse a conversation written with "bot:" / "user:" markers (case-insensitive,
@@ -57,20 +58,34 @@ export interface LabelSynonyms {
 }
 
 export const DEFAULT_SYNONYMS: LabelSynonyms = {
-  cold: ['cold', 'froid', '0'],
-  warm: ['warm', 'tiede', 'tiède', '1'],
-  hot: ['hot', 'chaud', '2']
+  cold: ['cold', 'cold lead', 'froid', '0'],
+  warm: ['warm', 'warm lead', 'tiede', 'tiède', '1'],
+  hot: ['hot', 'hot lead', 'chaud', '2']
 };
+
+function labelKey(value: unknown): string {
+  return String(value ?? '').normalize('NFC').toLowerCase().replace(/\s+/g, '');
+}
+
+function labelLookup(synonyms: LabelSynonyms): Map<string, ClassName> {
+  const classes = new Map<string, ClassName>();
+  for (const className of CLASSES) {
+    for (const alias of synonyms[className]) {
+      const key = labelKey(alias);
+      if (!key) continue;
+      const existing = classes.get(key);
+      if (existing && existing !== className) {
+        throw new Error(`“${alias.trim()}” matches both ${existing} and ${className}. Assign it to one class.`);
+      }
+      classes.set(key, className);
+    }
+  }
+  return classes;
+}
 
 /** Return the canonical class or null if unknown. Case/whitespace-insensitive. */
 export function normaliseLabel(raw: unknown, syn: LabelSynonyms = DEFAULT_SYNONYMS): ClassName | null {
-  if (raw === null || raw === undefined) return null;
-  const s = String(raw).trim().toLowerCase().replace(/\s+/g, '');
-  if (!s) return null;
-  if (syn.cold.map(x => x.toLowerCase()).includes(s)) return 'cold';
-  if (syn.warm.map(x => x.toLowerCase()).includes(s)) return 'warm';
-  if (syn.hot.map(x => x.toLowerCase()).includes(s)) return 'hot';
-  return null;
+  return labelLookup(syn).get(labelKey(raw)) ?? null;
 }
 
 /** Validate a batch of labels. Returns known labels and unknown (row, value) pairs. */
@@ -80,12 +95,14 @@ export function normaliseLabels(
 ): { labels: (ClassName | null)[]; unknown: { row: number; value: string }[] } {
   const labels: (ClassName | null)[] = [];
   const unknown: { row: number; value: string }[] = [];
+  const classes = labelLookup(syn);
   values.forEach((v, i) => {
-    if (v === null || v === undefined || String(v).trim() === '') {
+    const key = labelKey(v);
+    if (!key) {
       labels.push(null);
       return;
     }
-    const n = normaliseLabel(v, syn);
+    const n = classes.get(key) ?? null;
     if (n === null) unknown.push({ row: i + 1, value: String(v) });
     labels.push(n);
   });

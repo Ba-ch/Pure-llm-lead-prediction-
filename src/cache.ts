@@ -1,5 +1,6 @@
 /** IndexedDB cache keyed by SHA-256 of (text + model + baseUrl + prompt + method + order). */
 import type { CacheKeyParts } from './types';
+import { MIN_TOP_LOGPROBS } from './providers';
 
 const DB_NAME = 'leadScoringCache';
 const STORE = 'calls';
@@ -29,8 +30,9 @@ export async function sha256(s: string): Promise<string> {
 }
 
 export async function cacheKey(p: CacheKeyParts): Promise<string> {
-  const parts = [p.text, p.model, p.baseUrl, p.promptVersion, p.method, p.order ?? 'abc'].join('\u0001');
-  return sha256(parts);
+  // Scores cached before providers enforced ten candidates did not meet the same validation rules.
+  const parts = ['v2', p.text, p.model, p.baseUrl, p.promptVersion, p.method, p.order ?? 'abc', p.topLogprobs ?? MIN_TOP_LOGPROBS];
+  return sha256(parts.join('\u0001'));
 }
 
 export async function cacheGet<T>(key: string): Promise<T | undefined> {

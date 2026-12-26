@@ -1,10 +1,10 @@
 /** Shared mutable UI state (small, intentional global). */
 import type { AnonConfig } from '../anonymize';
 import { DEFAULT_ANON } from '../anonymize';
-import type { ClassName, FusionRule, LlmSettings, RowResult, Thresholds } from '../types';
+import type { ClassName, FusionRule, RowResult, Thresholds } from '../types';
 import type { LabelSynonyms } from '../parse';
 import { DEFAULT_SYNONYMS } from '../parse';
-import { DEFAULT_SETTINGS, loadSettings } from '../storage';
+import { defaultConnection, loadConnections, type LlmConnection } from '../storage';
 
 export interface DataRow {
   id: string;
@@ -15,8 +15,7 @@ export interface DataRow {
 }
 
 export interface AppState {
-  settings: LlmSettings;
-  rememberKey: boolean;
+  connection: LlmConnection;
 
   rows: DataRow[];
   anon: AnonConfig;
@@ -33,8 +32,7 @@ export interface AppState {
 }
 
 export const state: AppState = {
-  settings: { ...DEFAULT_SETTINGS },
-  rememberKey: false,
+  connection: defaultConnection(),
   rows: [],
   anon: { ...DEFAULT_ANON },
   synonyms: { ...DEFAULT_SYNONYMS },
@@ -48,6 +46,5 @@ export const state: AppState = {
 };
 
 export function hydrateSettings(): void {
-  state.settings = loadSettings();
-  state.rememberKey = !!state.settings.apiKey && localStorage.getItem('llm_remember_key_v1') === '1';
+  state.connection = loadConnections()[0] ?? defaultConnection();
 }

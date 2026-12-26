@@ -52,6 +52,16 @@ describe('normaliseLabel', () => {
     expect(normaliseLabel('chaud')).toBe('hot');
     expect(normaliseLabel(2)).toBe('hot');
   });
+  it('accepts the default lead labels regardless of case or spacing', () => {
+    expect(normaliseLabels([' Cold Lead ', 'WARM   LEAD', 'Hot\u00a0Lead']).labels).toEqual(['cold', 'warm', 'hot']);
+  });
+  it('applies the same normalization to custom aliases and imported labels', () => {
+    const aliases = { cold: ['Not Interested'], warm: ['Follow Up'], hot: ['Ready to Buy'] };
+    expect(normaliseLabel(' ready TO  buy ', aliases)).toBe('hot');
+    expect(normaliseLabels(['Not interested', 'FOLLOW UP', 'Ready   to buy', ' '], aliases)).toEqual({
+      labels: ['cold', 'warm', 'hot', null], unknown: []
+    });
+  });
   it('returns null for unknown', () => {
     expect(normaliseLabel('rouge')).toBeNull();
     expect(normaliseLabel('')).toBeNull();
@@ -60,6 +70,11 @@ describe('normaliseLabel', () => {
 });
 
 describe('normaliseLabels', () => {
+  it('rejects aliases that map to different classes after normalization', () => {
+    const aliases = { cold: ['review later'], warm: ['Review  Later'], hot: ['hot lead'] };
+    expect(() => normaliseLabels(['review later'], aliases)).toThrow('matches both cold and warm');
+  });
+
   it('lists unknowns with row numbers', () => {
     const { labels, unknown } = normaliseLabels(['cold', 'xyz', 'hot']);
     expect(labels).toEqual(['cold', null, 'hot']);

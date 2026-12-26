@@ -1,138 +1,375 @@
-/** « Paramètres » tab: LLM config + connection test. */
-import { chatCompletion, LlmError } from '../llm';
-import { clearApiKey, saveSettings } from '../storage';
+/** Saved model connections and live verification of candidate token probabilities. */
+import { chatCompletion, connectionBaseUrl, listOllamaModels, ollamaEndpointInput, usesReasoningNone, validateLlmSettings, vertexEndpointInput, type ChatResponse } from '../llm';
+import { MAX_TOP_LOGPROBS, MIN_TOP_LOGPROBS, OLLAMA_BASE_URL, OPENAI_BASE_URL, PROVIDERS, vertexDefaultBaseUrl } from '../providers';
+import { DEFAULT_SETTINGS, loadConnections, saveConnection, selectConnection, type LlmConnection } from '../storage';
+import type { LlmProvider, LlmSettings } from '../types';
 import { state } from './state';
 
 export function renderSettings(host: HTMLElement): void {
   host.innerHTML = `
     <section class="tab" data-tab="settings">
-      <h2>Settings</h2>
+      <h2>Model Configuration</h2>
       <div class="panel">
-        <div class="status warn">
-          <strong>Privacy:</strong> conversations are sent from your browser directly to the
-          configured provider (no intermediary server). Anonymize data before sending (Data tab).
-        </div>
+        <div class="status warn">Your browser sends conversations directly to the selected provider. Anonymize them in the Data tab before scoring.</div>
       </div>
-
       <div class="panel">
-        <h3>LLM Provider (OpenAI-compatible)</h3>
+        <label for="s-connection">Saved connection</label>
+        <div class="row">
+          <select id="s-connection"></select>
+          <button id="s-add" class="secondary shrink">Add connection</button>
+        </div>
         <div class="grid">
           <div>
-            <label>Base URL</label>
-            <input id="s-url" type="url" placeholder="https://api.openai.com/v1" />
+            <label for="s-provider">Provider</label>
+            <select id="s-provider"></select>
+            <small id="s-provider-hint"></small>
           </div>
           <div>
-            <label>Model name</label>
-            <input id="s-model" type="text" placeholder="gpt-4o-mini" />
+            <label for="s-model">Model name</label>
+            <input id="s-model" type="text" list="s-models" aria-describedby="s-model-hint" required />
+            <datalist id="s-models"></datalist>
+            <small id="s-model-hint"></small>
+            <div id="s-ollama-models" hidden>
+              <div class="row">
+                <select id="s-pulled-models" aria-label="Locally pulled models" hidden></select>
+                <button id="s-load-models" class="secondary shrink">Load local models</button>
+              </div>
+              <small id="s-model-list-status" role="status"></small>
+            </div>
           </div>
           <div>
-            <label>API key</label>
-            <input id="s-key" type="password" placeholder="sk-..." autocomplete="off" />
+            <label id="s-url-label" for="s-url">Base URL</label>
+            <input id="s-url" type="url" aria-describedby="s-url-hint" />
+            <small id="s-url-hint"></small>
           </div>
           <div>
-            <label>Token limit parameter</label>
-            <select id="s-maxparam">
-              <option value="max_tokens">max_tokens</option>
-              <option value="max_completion_tokens">max_completion_tokens</option>
-            </select>
-          </div>
-          <div>
-            <label>Concurrency (parallel calls)</label>
-            <input id="s-conc" type="number" min="1" max="20" />
-          </div>
-          <div>
-            <label>Timeout per call (ms)</label>
-            <input id="s-timeout" type="number" min="1000" step="1000" />
+            <label for="s-top">Top log probabilities per token</label>
+            <input id="s-top" type="number" min="${MIN_TOP_LOGPROBS}" max="${MAX_TOP_LOGPROBS}" step="1" required />
+            <small>Request 10–20 candidates. Scoring needs at least 10 usable candidates.</small>
           </div>
         </div>
+        <div id="s-vertex" hidden>
+          <div class="grid">
+            <div>
+              <label for="s-project">Google Cloud project ID</label>
+              <input id="s-project" type="text" />
+            </div>
+            <div>
+              <label for="s-location">Google Cloud location</label>
+              <input id="s-location" type="text" placeholder="global" />
+            </div>
+          </div>
+        </div>
+        <div id="s-credentials">
+          <label id="s-key-label" for="s-key">OpenAI API key</label>
+          <input id="s-key" type="password" autocomplete="off" />
+          <small id="s-key-hint"></small>
+          <div id="s-remember-box">
+            <label style="display:flex;align-items:center;gap:6px">
+              <input id="s-remember" type="checkbox" /> Remember this connection’s key on this device
+            </label>
+          </div>
+        </div>
+        <p><small>Anthropic Claude is excluded because its API does not expose token log probabilities.</small></p>
+        <details>
+          <summary>Advanced request settings</summary>
+          <div class="grid">
+            <div id="s-token-settings">
+              <label for="s-maxparam">Token limit parameter</label>
+              <select id="s-maxparam">
+                <option value="max_tokens">max_tokens</option>
+                <option value="max_completion_tokens">max_completion_tokens</option>
+              </select>
+              <small id="s-automatic" hidden>Selected automatically for this OpenAI model.</small>
+            </div>
+            <div>
+              <label for="s-conc">Concurrency (parallel calls)</label>
+              <input id="s-conc" type="number" min="1" max="20" />
+            </div>
+            <div>
+              <label for="s-timeout">Timeout per call (ms)</label>
+              <input id="s-timeout" type="number" min="1000" step="1000" />
+            </div>
+          </div>
+        </details>
         <div class="row">
-          <label class="shrink" style="display:flex;align-items:center;gap:6px;margin:0;">
-            <input id="s-remember" type="checkbox" /> Remember key on this device (localStorage)
-          </label>
+          <button id="s-test" class="secondary">Test Model &amp; Verify Logprobs</button>
+          <button id="s-save">Save and use</button>
+          <button id="s-clear" class="danger">Clear credential</button>
         </div>
-        <div class="row">
-          <button id="s-save">Save</button>
-          <button id="s-test" class="secondary">Test connection</button>
-          <button id="s-clear" class="danger">Clear key</button>
-        </div>
-        <div id="s-status"></div>
+        <div id="s-status" role="status" aria-live="polite"></div>
+        <div id="s-sample" class="table-wrap" hidden></div>
       </div>
     </section>
   `;
 
-  const $ = <T extends HTMLElement>(id: string) => host.querySelector('#' + id) as T;
+  const $ = <T extends HTMLElement>(id: string) => host.querySelector<T>(`#${id}`)!;
+  const select = $<HTMLSelectElement>('s-connection');
+  const providerSelect = $<HTMLSelectElement>('s-provider');
   const url = $<HTMLInputElement>('s-url');
   const model = $<HTMLInputElement>('s-model');
   const key = $<HTMLInputElement>('s-key');
-  const maxp = $<HTMLSelectElement>('s-maxparam');
+  const project = $<HTMLInputElement>('s-project');
+  const location = $<HTMLInputElement>('s-location');
+  const maxParam = $<HTMLSelectElement>('s-maxparam');
+  const top = $<HTMLInputElement>('s-top');
   const conc = $<HTMLInputElement>('s-conc');
   const timeout = $<HTMLInputElement>('s-timeout');
   const remember = $<HTMLInputElement>('s-remember');
-  const status = $<HTMLDivElement>('s-status');
+  const status = $('s-status');
+  const sample = $('s-sample');
+  const test = $<HTMLButtonElement>('s-test');
+  const listButton = $<HTMLButtonElement>('s-load-models');
+  const pulledSelect = $<HTMLSelectElement>('s-pulled-models');
+  let connections = loadConnections();
+  let editing: LlmConnection | undefined = state.connection;
+  let revision = 0;
+  let ollamaListRevision = 0;
+  let manualMaxParam = DEFAULT_SETTINGS.maxTokensParam;
+  let keyEdited = false;
 
-  url.value = state.settings.baseUrl;
-  model.value = state.settings.model;
-  key.value = state.settings.apiKey;
-  maxp.value = state.settings.maxTokensParam;
-  conc.value = String(state.settings.concurrency);
-  timeout.value = String(state.settings.timeoutMs);
-  remember.checked = state.rememberKey;
+  const selectedProvider = () => providerSelect.value as LlmProvider;
+  for (const [id, provider] of Object.entries(PROVIDERS)) providerSelect.add(new Option(provider.name, id));
 
-  function collect(): void {
-    state.settings.baseUrl = url.value.trim();
-    state.settings.model = model.value.trim();
-    state.settings.apiKey = key.value;
-    state.settings.maxTokensParam = maxp.value as 'max_tokens' | 'max_completion_tokens';
-    state.settings.concurrency = Math.max(1, parseInt(conc.value, 10) || 3);
-    state.settings.timeoutMs = Math.max(1000, parseInt(timeout.value, 10) || 30000);
-    state.rememberKey = remember.checked;
+  function showStatus(kind: 'ok' | 'warn' | 'err' | '', message: string): void {
+    status.className = message ? `status ${kind}` : '';
+    status.textContent = message;
+    sample.hidden = true;
   }
 
+  function updateHints(): void {
+    const provider = selectedProvider();
+    const hints: Record<string, string> = PROVIDERS[provider].models;
+    $('s-model-hint').textContent = Object.hasOwn(hints, model.value.trim()) ? hints[model.value.trim()] : 'Choose a suggested model or enter a custom model ID.';
+    if (provider === 'vertex_gemini') url.placeholder = vertexDefaultBaseUrl(location.value.trim());
+    let forcedParam: LlmSettings['maxTokensParam'] | undefined;
+    if (provider === 'openai' && URL.canParse(url.value)) {
+      if (usesReasoningNone(url.value, model.value.trim())) forcedParam = 'max_completion_tokens';
+      else if (new URL(url.value).hostname === 'api.openai.com' && /^gpt-4\.1(?:-mini|-nano)?(?:-\d{4}-\d{2}-\d{2})?$/.test(model.value.trim())) forcedParam = 'max_tokens';
+    }
+    maxParam.disabled = forcedParam !== undefined;
+    maxParam.value = forcedParam ?? manualMaxParam;
+    $('s-automatic').hidden = !forcedParam;
+  }
+
+  function resetModelList(): void {
+    ollamaListRevision++;
+    pulledSelect.hidden = true;
+    pulledSelect.replaceChildren();
+    $('s-model-list-status').textContent = '';
+  }
+
+  function updateProviderFields(): void {
+    const provider = selectedProvider();
+    const vertex = provider === 'vertex_gemini';
+    const ollama = provider === 'ollama';
+    $('s-provider-hint').textContent = PROVIDERS[provider].hint;
+    $('s-vertex').hidden = !vertex;
+    $('s-credentials').hidden = ollama;
+    $('s-remember-box').hidden = provider !== 'openai';
+    $('s-clear').hidden = ollama;
+    $('s-ollama-models').hidden = !ollama;
+    $('s-token-settings').hidden = provider !== 'openai';
+    $('s-key-label').textContent = vertex ? 'Google Cloud OAuth access token' : 'OpenAI API key';
+    $('s-key-hint').textContent = vertex ? 'Paste a short-lived token from gcloud auth print-access-token.' : 'Use the API key for the configured endpoint.';
+    $('s-url-label').textContent = ollama ? 'Ollama base URL' : 'Base URL';
+    $('s-url-hint').textContent = vertex ? 'Leave blank to use the Google endpoint for this location.' : '';
+    url.placeholder = ollama ? OLLAMA_BASE_URL : OPENAI_BASE_URL;
+    model.placeholder = provider === 'openai' ? 'gpt-6-luna' : vertex ? 'gemini-2.5-flash' : 'qwen2.5:7b';
+    $('s-models').replaceChildren(...Object.entries(PROVIDERS[provider].models).map(([id, hint]) => new Option(hint, id)));
+    resetModelList();
+    updateHints();
+  }
+
+  function readableUrl(settings: LlmSettings): string {
+    if (settings.provider === 'ollama') return ollamaEndpointInput(settings.baseUrl);
+    if (settings.provider === 'vertex_gemini') {
+      const endpoint = vertexEndpointInput(settings.baseUrl);
+      return endpoint === vertexDefaultBaseUrl(settings.gcpLocation ?? 'global') ? '' : endpoint;
+    }
+    return settings.baseUrl;
+  }
+
+  function fill(connection?: LlmConnection): void {
+    revision++;
+    editing = connection;
+    select.replaceChildren(new Option('New connection', ''), ...connections.map(c =>
+      new Option(`${c.settings.model} — ${PROVIDERS[c.settings.provider ?? 'openai'].name}`, c.id)
+    ));
+    select.value = connection?.id ?? '';
+    const settings = connection?.settings ?? DEFAULT_SETTINGS;
+    providerSelect.value = settings.provider ?? 'openai';
+    url.value = readableUrl(settings);
+    model.value = connection ? settings.model : '';
+    key.value = settings.apiKey;
+    keyEdited = false;
+    project.value = settings.gcpProjectId ?? '';
+    location.value = settings.gcpLocation ?? 'global';
+    manualMaxParam = settings.maxTokensParam;
+    top.value = String(settings.topLogprobs ?? MIN_TOP_LOGPROBS);
+    conc.value = String(settings.concurrency);
+    timeout.value = String(settings.timeoutMs);
+    remember.checked = connection?.remember ?? false;
+    updateProviderFields();
+  }
+
+  function readSettings(): LlmSettings {
+    if (!top.checkValidity()) throw new Error('Set top_logprobs to a whole number from 10 to 20.');
+    if (!conc.checkValidity() || !timeout.checkValidity()) throw new Error('Check concurrency and timeout in Advanced request settings.');
+    const provider = selectedProvider();
+    const settings: LlmSettings = {
+      provider,
+      baseUrl: url.value.trim(),
+      model: model.value.trim(),
+      apiKey: provider === 'ollama' ? '' : key.value.trim(),
+      ...(provider === 'vertex_gemini' ? { gcpProjectId: project.value.trim(), gcpLocation: location.value.trim() } : {}),
+      maxTokensParam: manualMaxParam,
+      topLogprobs: top.valueAsNumber,
+      concurrency: conc.valueAsNumber || DEFAULT_SETTINGS.concurrency,
+      timeoutMs: timeout.valueAsNumber || DEFAULT_SETTINGS.timeoutMs
+    };
+    if (!settings.model) throw new Error('Enter the provider’s model name.');
+    if (settings.baseUrl && !URL.canParse(settings.baseUrl)) throw new Error('Enter a valid base URL, including http:// or https://.');
+    if (!settings.baseUrl && provider === 'openai') throw new Error('Enter the OpenAI-compatible base URL.');
+    settings.baseUrl = connectionBaseUrl(settings);
+    if (!keyEdited && editing && key.value && key.value === editing.settings.apiKey && URL.canParse(editing.settings.baseUrl) &&
+        new URL(settings.baseUrl).origin !== new URL(editing.settings.baseUrl).origin) {
+      key.value = '';
+      throw new Error('The base URL changed to a different host. Enter a fresh credential for that host.');
+    }
+    return settings;
+  }
+
+  host.addEventListener('input', () => {
+    revision++;
+    showStatus('', '');
+  });
+  model.oninput = location.oninput = updateHints;
+  url.oninput = () => { updateHints(); resetModelList(); };
+  key.oninput = () => { keyEdited = true; };
+  maxParam.onchange = () => { manualMaxParam = maxParam.value as LlmSettings['maxTokensParam']; };
+  providerSelect.onchange = () => {
+    revision++;
+    model.value = key.value = '';
+    keyEdited = false;
+    project.value = '';
+    location.value = 'global';
+    url.value = selectedProvider() === 'openai' ? OPENAI_BASE_URL : selectedProvider() === 'ollama' ? OLLAMA_BASE_URL : '';
+    remember.checked = false;
+    manualMaxParam = DEFAULT_SETTINGS.maxTokensParam;
+    updateProviderFields();
+    showStatus('', '');
+  };
+  select.onchange = () => {
+    const connection = connections.find(c => c.id === select.value);
+    if (connection) {
+      selectConnection(connection.id);
+      state.connection = connection;
+    }
+    fill(connection);
+    showStatus('', connection ? 'Selected connection is active for scoring.' : '');
+  };
+  $('s-add').onclick = () => {
+    fill();
+    showStatus('', '');
+    providerSelect.focus();
+  };
   $('s-save').onclick = () => {
-    collect();
-    saveSettings(state.settings, state.rememberKey);
-    status.innerHTML = `<div class="status ok">Settings saved.</div>`;
-  };
-
-  $('s-clear').onclick = () => {
-    clearApiKey();
-    state.settings.apiKey = '';
-    key.value = '';
-    status.innerHTML = `<div class="status ok">API key cleared.</div>`;
-  };
-
-  $('s-test').onclick = async () => {
-    collect();
-    status.innerHTML = `<div class="status">Testing...</div>`;
     try {
-      const r = await chatCompletion(
-        state.settings,
-        [
-          { role: 'system', content: 'Reply with a single digit between 0 and 9.' },
-          { role: 'user', content: 'Choose 5.' }
-        ],
-        { maxTokens: 1 }
-      );
-      const digits = r.topLogprobs.filter(t => /^\s*\d\s*$/.test(t.token)).length;
-      if (digits === 0) {
-        status.innerHTML = `<div class="status err">
-          Connection OK but no digits in top_logprobs.
-          Model may not support logprobs/top_logprobs or token limit is 0.
-        </div>`;
-      } else {
-        status.innerHTML = `<div class="status ok">
-          Connection OK. ${r.topLogprobs.length} tokens in top_logprobs, ${digits} digits.
-          Content returned: « ${r.content.replace(/[<>&]/g, '')} »
-        </div>`;
+      const settings = readSettings();
+      const connection = { id: editing?.id ?? crypto.randomUUID(), settings, remember: selectedProvider() === 'openai' && remember.checked };
+      connections = saveConnection(connection);
+      state.connection = connection;
+      fill(connection);
+      try {
+        validateLlmSettings(settings);
+        showStatus('ok', 'Connection saved and selected for scoring.');
+      } catch (e) {
+        showStatus('warn', `Connection saved. ${(e as Error).message}`);
       }
     } catch (e) {
-      const err = e as LlmError | Error;
-      const kind = (err as LlmError).kind;
-      const hint = kind === 'cors' ? ' Vérifiez que le fournisseur autorise les appels CORS depuis le navigateur (sinon utilisez un proxy via « URL de base »).'
-                 : kind === 'auth' ? ' Vérifiez la clé API.'
-                 : kind === 'nologprobs' ? ' Essayez un autre modèle qui expose logprobs/top_logprobs.'
-                 : '';
-      status.innerHTML = `<div class="status err">Échec : ${err.message}${hint}</div>`;
+      showStatus('err', (e as Error).message);
     }
   };
+  $('s-clear').onclick = () => {
+    revision++;
+    try {
+      if (editing && (editing.settings.provider ?? 'openai') === selectedProvider()) {
+        const connection = { ...editing, remember: false, settings: { ...editing.settings, apiKey: '' } };
+        connections = saveConnection(connection);
+        state.connection = editing = connection;
+        remember.checked = false;
+      }
+      key.value = '';
+      showStatus('ok', 'Credential cleared.');
+    } catch (e) {
+      showStatus('err', (e as Error).message);
+    }
+  };
+
+  listButton.onclick = async () => {
+    resetModelList();
+    const started = ollamaListRevision;
+    const listStatus = $('s-model-list-status');
+    listButton.disabled = true;
+    listStatus.textContent = 'Loading local models…';
+    try {
+      const names = await listOllamaModels(url.value.trim(), Math.min(timeout.valueAsNumber || DEFAULT_SETTINGS.timeoutMs, 10_000));
+      if (started !== ollamaListRevision) return;
+      pulledSelect.replaceChildren(new Option('Choose a pulled model', ''), ...names.map(name => new Option(name, name)));
+      pulledSelect.hidden = names.length === 0;
+      listStatus.textContent = names.length ? `${names.length} local models found.` : 'No local models found. Pull a model in Ollama or enter an existing tag.';
+    } catch (e) {
+      if (started === ollamaListRevision) listStatus.textContent = (e as Error).message;
+    } finally {
+      listButton.disabled = false;
+    }
+  };
+  pulledSelect.onchange = () => {
+    if (!pulledSelect.value) return;
+    model.value = pulledSelect.value;
+    model.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+
+  test.onclick = async () => {
+    const started = ++revision;
+    test.disabled = true;
+    showStatus('', 'Requesting candidate log probabilities for one scoring token…');
+    try {
+      const result = await chatCompletion(readSettings(), [
+        { role: 'system', content: 'Reply with exactly one digit and no other text.' },
+        { role: 'user', content: 'What is 2 plus 3?' }
+      ], { retries: 0 });
+      if (started !== revision) return;
+      showStatus('ok', `Verified ${result.top_logprobs.length} candidate log probabilities for ${result.model}.`);
+      renderSample(sample, result);
+    } catch (e) {
+      if (started === revision) showStatus('err', (e as Error).message);
+    } finally {
+      test.disabled = false;
+    }
+  };
+
+  fill(editing);
+}
+
+function renderSample(host: HTMLElement, result: ChatResponse): void {
+  const table = document.createElement('table');
+  const caption = table.createCaption();
+  caption.textContent = `Generated token ${JSON.stringify(result.generated_token)}`;
+  const header = table.createTHead().insertRow();
+  for (const title of ['Candidate token', 'Log probability']) {
+    const th = document.createElement('th');
+    th.scope = 'col';
+    th.textContent = title;
+    header.append(th);
+  }
+  const rows = table.createTBody();
+  for (const { token, logprob } of result.top_logprobs) {
+    const row = rows.insertRow();
+    row.insertCell().textContent = JSON.stringify(token);
+    row.insertCell().textContent = String(logprob);
+  }
+  host.replaceChildren(table);
+  host.hidden = false;
 }

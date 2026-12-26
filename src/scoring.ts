@@ -57,7 +57,7 @@ export function extractDigitDistribution(top: readonly TopLogprob[]): number[] {
     throw new Error("Aucun chiffre 0-9 trouvé dans top_logprobs — vérifier le modèle et le prompt.");
   }
   const sum = raw.reduce((a, b) => a + b, 0);
-  if (sum <= 0) throw new Error("Masse de probabilité nulle sur les chiffres.");
+  if (!Number.isFinite(sum) || sum <= 0) throw new Error("Masse de probabilité inutilisable sur les chiffres.");
   return raw.map(p => p / sum);
 }
 
@@ -108,6 +108,7 @@ export function extractAbcDistribution(
     throw new Error("Aucune lettre A, B ou C trouvée dans top_logprobs.");
   }
   const sum = pA + pB + pC;
+  if (!Number.isFinite(sum) || sum <= 0) throw new Error("Masse de probabilité inutilisable sur les lettres A, B et C.");
   const norm = { pA: pA / sum, pB: pB / sum, pC: pC / sum };
   // `order` is applied by the caller when building the AbcResult.
   void order;

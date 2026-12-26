@@ -7,11 +7,17 @@ export type ClassName = 'cold' | 'warm' | 'hot';
 export const CLASSES: readonly ClassName[] = ['cold', 'warm', 'hot'] as const;
 export const CLASS_INDEX: Record<ClassName, number> = { cold: 0, warm: 1, hot: 2 };
 
+export type LlmProvider = 'openai' | 'vertex_gemini' | 'ollama';
+
 export interface LlmSettings {
+  provider?: LlmProvider; // Connections saved before provider selection use OpenAI-compatible requests.
   baseUrl: string;
   apiKey: string;
   model: string;
+  gcpProjectId?: string;
+  gcpLocation?: string;
   maxTokensParam: 'max_tokens' | 'max_completion_tokens';
+  topLogprobs?: number;
   concurrency: number;
   timeoutMs: number;
 }
@@ -49,10 +55,20 @@ export interface FusionResult {
   finalClass: ClassName | 'review';
 }
 
+export interface ScoringRunDetails {
+  model: string;
+  provider: LlmProvider;
+  thresholds: Thresholds;
+  fusionRule: FusionRule;
+  abcOrder: 'abc' | 'cba';
+}
+
 export interface RowResult {
   id: string;
   excerpt: string;
   textAnonymised: string;
+  textOriginal?: string;
+  run?: ScoringRunDetails;
   digit?: DigitResult;
   abc?: AbcResult;
   fusion?: FusionResult;
@@ -73,6 +89,7 @@ export interface CacheKeyParts {
   model: string;
   baseUrl: string;
   promptVersion: string;
+  topLogprobs?: number;
   method: 'digit' | 'abc';
   order?: 'abc' | 'cba';
 }
