@@ -27,7 +27,8 @@ export interface AppState {
 
   N: number;
   invertAbc: boolean;
-  customSystem: string | null;     // null = use default v1 prompt
+  customSystem: string | null;
+  customAbc: string | null;
 
   results: RowResult[];
 }
@@ -41,6 +42,7 @@ export const state: AppState = {
   N: 0,
   invertAbc: false,
   customSystem: null,
+  customAbc: null,
   resultSets: [],
   results: []
 };

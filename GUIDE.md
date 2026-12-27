@@ -171,10 +171,8 @@ Both methods are run on **every conversation**, and their results are **compared
 
 - **Position bias sample size (N)** selects a random sample from the rows chosen for scoring without replacement. Each sampled conversation with a prediction is also evaluated in the other order. Set N to zero to skip this check. The agreement rate and quadratic weighted Cohen’s kappa use only successful pairs.
 
-- **Custom system prompt** (advanced):
-  - Leave empty to use the built-in Method 1 prompt
-  - Paste a custom prompt to test variations
-  - Each unique custom prompt gets a **new cache version**, so you're not reusing cached results from the old prompt
+- Open **Method 1 · Digits 1–9** or **Method 2 · A/B/C** to see the original signals and edit the prompt. Each editor has its own **Restore original** button. Changes last for this session and apply when you start scoring again. Each method caches its own prompt separately.
+- Edit ABC descriptions in their original order. For reversed scoring and the position bias check, keep the headings `A = cold`, `B = warm` and `C = hot` on separate lines. The app swaps the descriptions automatically. Both methods keep their single-character output instruction.
 
 **Progress:**
 - Shows live progress bar and row count
@@ -185,7 +183,7 @@ Both methods are run on **every conversation**, and their results are **compared
 - **Export JSON** saves `results`, `positionBias` and `dataDictionary` together. Import also accepts earlier arrays of results.
 - **Export detailed CSV** includes the conversation as scored and the calculations. Original text is optional. CSV downloads include a separate `data-dictionary.csv`. If the browser blocks a second download, select **Data dictionary CSV**.
 - Focus or hover over the **i** beside a field for help. Escape dismisses the explanation.
-- **Import JSON** loads previously saved results. The application recomputes both class predictions from the probabilities. The scientific report and its ablations share the configured weight even if a historical run used a different weight.
+- **Import JSON** loads previously saved results. The application recomputes both class predictions from the probabilities and restores any weight adjustment saved with the run.
 - **Clear cache**: Delete IndexedDB cache to force re-evaluation
 
 ---
@@ -204,6 +202,10 @@ The first command writes `src/fusionParams.json`. The second command reads the f
 A scoring run records SHA-256 fingerprints for its two prompts, the scoring version and the bias seed. A provider may return a model alias without an exact snapshot. For repeat experiments, keep the original prompt text and choose a pinned model when possible.
 
 ### Step 4: Results Tab
+
+Under **Conversation results**, set either **Fusion weight** between 0 and 1 or move the slider. The other weight adjusts automatically. Choose **Apply weights** to recalculate the entire run from saved probabilities, including charts, metrics and exports. Only neighboring predictions can change. Matching predictions stay fixed and opposite ones stay in review. **Reset weights** restores the original split for this run.
+
+Adjusted results are exploratory. The adjustment leaves new runs and validation settings unchanged. Use **Export JSON** on Scoring to save both the applied and original weights.
 
 Use the small **i** in each table heading to read the column definition. Search by row ID or conversation text, then combine status, final class, human label, method agreement, method predictions and Method 1 score limits. **Hide filters** collapses the controls while keeping your filters and current page. **Show filters** brings them back. **Clear filters** restores all rows even when the controls are hidden.
 

@@ -1,3 +1,4 @@
+import { runWeights } from '../fusion';
 import { computeFinalEvaluation, type IntervalAudit } from '../finalEvaluation';
 import { cellNote, displayCell, reportNotes, reportTables, type ReportTable } from '../finalEvaluationReport';
 import { groupRuns, type RunGroup } from '../articleRuns';
@@ -73,10 +74,11 @@ function renderTable(t: ReportTable, group: RunGroup) {
 
 /** Build only the visible analyses for one independent run. */
 export function mountFinalEvaluation(host: HTMLElement, rows: readonly RowResult[], group = groupRuns([rows])[0], peers = [group]) {
+  const normalizedView = host.querySelector('[data-matrix="normalized"]:not([hidden])') !== null;
   host.replaceChildren();
   if (!group) return;
   const audit: IntervalAudit = new Map();
-  const result = computeFinalEvaluation(rows, {}, audit);
+  const result = computeFinalEvaluation(rows, { w: runWeights(group.rows).applied }, audit);
   const m = result.metadata;
   const context = { group, peers, audit };
   const tables = reportTables(result, context);
@@ -100,7 +102,8 @@ export function mountFinalEvaluation(host: HTMLElement, rows: readonly RowResult
     totals.append(item);
   }
   host.append(identity, totals, title);
-  if (rows.some(r => r.run?.fusionValidated === false)) host.append(element('small', 'Provisional settings', 'article-badge'));
+  if (rows.some(r => r.fusionWeightOverride !== undefined)) host.append(element('small', 'Adjusted weights · Exploratory results', 'article-badge'));
+  else if (rows.some(r => r.run?.fusionValidated === false)) host.append(element('small', 'Provisional settings', 'article-badge'));
   for (const warning of warnings) host.append(element('p', warning, 'status warn'));
   if (m.submitted) {
     const percentage = (value: number | null) => value === null ? '—' : (100 * value).toFixed(1) + '%';
@@ -141,7 +144,7 @@ export function mountFinalEvaluation(host: HTMLElement, rows: readonly RowResult
       section.hidden = section.dataset.matrix !== (normalized ? 'normalized' : 'raw');
     }
   });
-  toggle.setAttribute('aria-pressed', 'false');
+  toggle.setAttribute('aria-pressed', String(normalizedView));
   for (const t of tables) {
     if (t.section === 'download') continue;
     const target = t.section === 'support' ? support : t.section === 'providers' ? providers : host;
@@ -160,7 +163,7 @@ export function mountFinalEvaluation(host: HTMLElement, rows: readonly RowResult
     body.append(renderTable(t, group));
     if (t.matrix && t.view) {
       section.dataset.matrix = t.view;
-      section.hidden = t.view !== 'raw';
+      section.hidden = t.view !== (normalizedView ? 'normalized' : 'raw');
       body.append(figureCard(matrixFigure(result, t.matrix, t.view), group, t.n));
     } else {
       const graph = graphs.get(linked[t.id]);

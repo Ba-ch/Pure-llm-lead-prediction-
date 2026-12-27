@@ -21,7 +21,7 @@ export function groupRuns(sets: readonly (readonly RowResult[])[]) {
       const dataset = run?.dataset || `Unnamed dataset · run ${index + 1}`;
       const provider = run?.provider ?? 'Unknown provider';
       const model = run?.model ?? 'Unknown model';
-      const key = JSON.stringify([dataset, provider, model, run?.fusionParams, run?.abcOrder, run?.digitPromptHash, run?.abcPromptHash, run?.scoringVersion, run?.top_logprobs, run?.abcTopLogprobs]);
+      const key = JSON.stringify([dataset, provider, model, run?.fusionParams, row.fusionWeightOverride, run?.abcOrder, run?.digitPromptHash, run?.abcPromptHash, run?.scoringVersion, run?.top_logprobs, run?.abcTopLogprobs]);
       const group: RunGroup = groups.get(key) ?? { dataset, provider, model, rows: [] };
       group.rows.push(row);
       groups.set(key, group);
@@ -30,7 +30,7 @@ export function groupRuns(sets: readonly (readonly RowResult[])[]) {
   });
 }
 
-export function providerComparison(groups: RunGroup[], selected: RunGroup) {
+export function providerComparison(groups: RunGroup[], selected: RunGroup, w = ARTICLE_CONFIG.w) {
   const peers = groups.filter(g => g.dataset === selected.dataset);
   if (new Set(peers.map(g => g.provider)).size < 2) return [];
   const maps = peers.map(g => {
@@ -40,7 +40,7 @@ export function providerComparison(groups: RunGroup[], selected: RunGroup) {
       if (seen.has(row.id)) { map.delete(row.id); continue; }
       seen.add(row.id);
       if (row.status === 'ok' && row.label && row.digit && row.abc &&
-          fuseCascade(row.digit, row.abc, ARTICLE_CONFIG).finalClass !== 'review') map.set(row.id, row);
+          fuseCascade(row.digit, row.abc, { w }).finalClass !== 'review') map.set(row.id, row);
     }
     return map;
   });
@@ -55,7 +55,7 @@ export function providerComparison(groups: RunGroup[], selected: RunGroup) {
   });
   if (!ids.length) return [];
   return peers.map(({provider, model}, i) => {
-    const { macroF1, accuracy, weightedKappa } = evaluateCascade(ids.map(id => maps[i].get(id)!), ARTICLE_CONFIG);
+    const { macroF1, accuracy, weightedKappa } = evaluateCascade(ids.map(id => maps[i].get(id)!), { w });
     return { provider, model, runNumber: i + 1, n: ids.length, macroF1, accuracy, weightedKappa };
   });
 }

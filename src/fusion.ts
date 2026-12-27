@@ -1,7 +1,7 @@
 import { PROTOCOL as config } from './protocol';
 import {
   CLASSES, CLASS_INDEX, type AbcResult, type ClassName, type DigitResult,
-  type FusionOptions, type FusionParams, type FusionResult
+  type FusionOptions, type FusionParams, type FusionResult, type RowResult
 } from './types';
 
 export function isFusionParams(value: unknown): value is FusionParams {
@@ -12,6 +12,32 @@ export function isFusionParams(value: unknown): value is FusionParams {
 if (!isFusionParams(config)) throw new Error('The fusion weight w must be between 0 and 1.');
 export const FUSION_VALIDATED = config.validated;
 export const DEFAULT_FUSION_PARAMS: Readonly<FusionParams> = Object.freeze({ w: config.w });
+
+export function activeWeight(row: RowResult): number {
+  return row.fusionWeightOverride ?? row.run?.fusionParams.w ?? DEFAULT_FUSION_PARAMS.w;
+}
+
+/** Some legacy exports omit run metadata on failed rows, including the first row. */
+export function runWeights(rows: readonly RowResult[]) {
+  const original = rows.find(row => row.run)?.run?.fusionParams.w ?? DEFAULT_FUSION_PARAMS.w;
+  return { original, applied: rows[0]?.fusionWeightOverride ?? original };
+}
+
+/** Recompute only the cascade for the displayed run. Return the number of changed decisions. */
+export function applyFusionWeight(rows: readonly RowResult[], w: number): number {
+  if (!isFusionParams({ w })) throw new Error('Choose a weight from 0 to 1.');
+  const { original } = runWeights(rows);
+  let changed = 0;
+  for (const row of rows) {
+    if (w === original) delete row.fusionWeightOverride;
+    else row.fusionWeightOverride = w;
+    if (row.status !== 'ok') continue;
+    const result = fuseCascade(row.digit, row.abc, { w });
+    if (row.fusion?.finalClass !== result.finalClass) changed++;
+    row.fusion = result;
+  }
+  return changed;
+}
 
 /** Blend the two class distributions. Prefer Method 1 when its class shares the maximum. */
 export function softVote(d: DigitResult, a: AbcResult, w: number) {

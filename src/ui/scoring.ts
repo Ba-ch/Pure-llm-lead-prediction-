@@ -4,8 +4,8 @@ import { PROTOCOL } from '../protocol';
 import { samplePositions } from '../positionBias';
 import { MAX_TOP_LOGPROBS } from '../providers';
 /** « Scoring » tab: run both methods, show progress, cache results. */
-import { digitDiagnostics, digitPrompt, requestDigit } from '../digitRequest';
-import abcPrompt from '../prompts/abc.txt?raw';
+import { digitDiagnostics, requestDigit } from '../digitRequest';
+import { mountPromptEditors, promptEditors } from './promptEditors';
 import { chatCompletion, LlmError, validateLlmSettings, type ChatResponse } from '../llm';
 import { cacheGet, cacheKey, cachePut, cacheClear, sha256 } from '../cache';
 import { makeController, runLimited } from '../queue';
@@ -18,6 +18,8 @@ import { rememberResults, state } from './state';
 
 /** The Data tab can replace the loaded rows while the Scoring form stays mounted. */
 export function refreshScoringRows(host: HTMLElement): void {
+  const calculation = host.querySelector('#s-calculation');
+  if (calculation && state.results[0]) calculation.innerHTML = methodDetails(state.results[0]);
   const limit = host.querySelector<HTMLInputElement>('#s-row-limit')!;
   if (limit.disabled) return;
   const available = state.rows.length;
@@ -57,14 +59,11 @@ export function renderScoring(host: HTMLElement): void {
         </div>
         <p>Method 1 adds the probabilities of digits 1–3 for cold, 4–6 for warm and 7–9 for hot.
           The largest total determines the class and its percentage is the score. Neighboring classes use soft voting. Opposite classes go to review.</p>
-        <p>${fieldLabel('fusion', 'Fusion')} · ${fieldLabel('w')} ${DEFAULT_FUSION_PARAMS.w}
+        <p>${fieldLabel('fusion', 'Fusion for new runs')} · ${fieldLabel('w')} ${DEFAULT_FUSION_PARAMS.w}
           ${!FUSION_VALIDATED ? ' · Provisional settings pending validation' : ''}
+          · Adjust weights on the Results page.
         </p>
-        <details>
-          <summary>Custom system prompt (digits 1–9)</summary>
-          <label for="s-custom">Method 1 instructions</label>
-          <textarea id="s-custom" rows="10" placeholder="System prompt..."></textarea>
-        </details>
+        ${promptEditors}
       </div>
 
       <div class="panel">
@@ -106,7 +105,7 @@ export function renderScoring(host: HTMLElement): void {
 
   const $ = <T extends HTMLElement>(id: string) => host.querySelector('#' + id) as T;
   const orderSel = $<HTMLSelectElement>('s-order');
-  const custom = $<HTMLTextAreaElement>('s-custom');
+  const readPrompts = mountPromptEditors(host);
   const runB = $<HTMLButtonElement>('s-run');
   const cancelB = $<HTMLButtonElement>('s-cancel');
   const bar = $<HTMLDivElement>('s-progress-bar');
@@ -119,13 +118,12 @@ export function renderScoring(host: HTMLElement): void {
   const sampleSize = $<HTMLInputElement>('s-bias-n');
   addFormHelp(host, {
     's-order': 'order',
-    's-row-limit': 'rowsToScore', 's-bias-n': 'N', 's-custom': 'customSystem', 's-include-original': 'includeOriginal'
+    's-row-limit': 'rowsToScore', 's-bias-n': 'N', 's-custom': 'customSystem', 's-custom-abc': 'customAbc', 's-include-original': 'includeOriginal'
   });
   sampleSize.value = String(state.N);
   rowLimit.oninput = () => refreshScoringRows(host);
   refreshScoringRows(host);
   orderSel.value = state.invertAbc ? 'cba' : 'abc';
-  custom.value = state.customSystem ?? '';
 
   $('s-import-btn').onclick = () => ($<HTMLInputElement>('s-import')).click();
   $('s-import').onchange = async (ev) => {
@@ -182,10 +180,10 @@ export function renderScoring(host: HTMLElement): void {
     const selectedRows = state.rows.slice(0, total);
     state.N = N;
     state.invertAbc = orderSel.value === 'cba';
-    const customText = custom.value.trim();
-    state.customSystem = customText || null;
+    let prompts: ReturnType<typeof readPrompts>;
     const settings = { ...state.connection.settings };
     try {
+      prompts = readPrompts(state.invertAbc || N > 0);
       if (selectedRows.some(r => !r.inputError && r.anonymised.trim())) validateLlmSettings(settings);
     } catch (e) {
       const message = document.createElement('div');
@@ -199,11 +197,10 @@ export function renderScoring(host: HTMLElement): void {
     status.innerHTML = '';
     rowLimit.disabled = true;
     bar.style.width = '0%'; txt.textContent = `0 / ${total}`;
-    const promptDigit = digitPrompt(state.customSystem);
+    const promptDigit = prompts.digit;
     const diagnostics = digitDiagnostics();
     const order = state.invertAbc ? 'cba' : 'abc';
     const opposite = order === 'abc' ? 'cba' : 'abc';
-    const prompts = { abc: abcPrompt, cba: buildAbcPrompt(abcPrompt, 'cba') };
     const fingerprints = await Promise.all([promptDigit, prompts.abc, prompts.cba].map(sha256)).catch(() => null);
     if (!fingerprints) {
       runB.disabled = false; cancelB.disabled = true; rowLimit.disabled = false;
@@ -352,7 +349,7 @@ export function renderScoring(host: HTMLElement): void {
           <div class="k">${fieldLabel('id')}</div><div data-id></div>
           <div class="k">${fieldLabel('status')}</div><div>${first.status}</div>
           <div class="k">${fieldLabel('excerpt')}</div><div data-excerpt></div>
-        </div>${methodDetails(first)}`;
+        </div><div id="s-calculation">${methodDetails(first)}</div>`;
         sampleBody.querySelector('[data-id]')!.textContent = first.id;
         sampleBody.querySelector('[data-excerpt]')!.textContent = first.excerpt;
       }
@@ -371,12 +368,4 @@ function failureStatus(error: unknown): 'invalid' | 'error' {
   if (error instanceof InvalidConversationError) return 'invalid';
   if (error instanceof LlmError && error.kind === 'nologprobs' && !error.status) return 'invalid';
   return 'error';
-}
-
-function buildAbcPrompt(base: string, order: 'abc' | 'cba'): string {
-  if (order === 'abc') return base;
-  // Keep the same descriptions and instructions, with the hot option first and cold last.
-  return base.replace(/^(A = cold[^]*?)^(B = warm[^]*?)^(C = hot[^]*?)(?=\r?\n\r?\n)/m,
-    (_, cold: string, warm: string, hot: string) =>
-      hot.replace('C = hot', 'A = hot') + '\n' + warm + cold.trimEnd().replace('A = cold', 'C = cold'));
 }

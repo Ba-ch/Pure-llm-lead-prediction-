@@ -1,5 +1,5 @@
 import { bootstrapCI, pairedBootstrapDiff } from './bootstrap';
-import { fuseCascade } from './fusion';
+import { fuseCascade, isFusionParams } from './fusion';
 import { accuracy, auc, brier, confusionMatrix, ece, kappaQuadratic, macroF1, rawAgreement } from './metrics';
 import { positionBias } from './positionBias';
 import { CLASSES, CLASS_INDEX, type ClassName, type RowResult, type DigitResult, type AbcResult } from './types';
@@ -43,11 +43,11 @@ type Compared = Labeled & { final: ClassName };
 const finite = (x: number) => Number.isFinite(x) ? x : null;
 const ratio = (n: number, total: number) => total ? n / total : null;
 
-function asCase(row: RowResult | EvaluationConversation): Case[] {
+function asCase(row: RowResult | EvaluationConversation, w: number): Case[] {
   if ('status' in row) {
     const { digit, abc } = row;
     if (row.status !== 'ok' || !digit || !abc) return [];
-    const result = fuseCascade(digit, abc, ARTICLE_CONFIG);
+    const result = fuseCascade(digit, abc, { w });
     if (result.gap === null) return [];
     return [{
       id: row.id, human: row.label, human2: row.label2, digit, abc,
@@ -69,9 +69,13 @@ function asCase(row: RowResult | EvaluationConversation): Case[] {
       (abc && abc.classPredicted !== CLASSES[m2])) {
     throw new Error(`Inconsistent classes, gap or review status in row ${row.id}.`);
   }
+  if (row.gap === 1 && w !== ARTICLE_CONFIG.w && (!digit || !abc)) {
+    throw new Error('Changing fusion weights requires both class probability distributions.');
+  }
+  const decision = digit && abc ? fuseCascade(digit, abc, { w }).finalClass : final === 'review' ? final : CLASSES[final];
   return [{
     ...row, human: human == null ? undefined : CLASSES[human], human2: human2 == null ? undefined : CLASSES[human2],
-    m1: CLASSES[m1], m2: CLASSES[m2], final: final === 'review' ? final : CLASSES[final],
+    m1: CLASSES[m1], m2: CLASSES[m2], final: decision,
     m1Hot: digit?.classProbs.hot ?? row.m1Hot, pHot: abc?.pHot ?? row.pHot,
     biasSampled: biasClass != null, biasClass: biasClass == null ? undefined : CLASSES[biasClass]
   }];
@@ -202,10 +206,10 @@ function replay(row: Case, w: number) {
   return row.step === 'softVote' && w === ARTICLE_CONFIG.w ? row.final : null;
 }
 
-function sensitivity(rows: Case[], submitted: number) {
-  const reference = rows.map(row => replay(row, ARTICLE_CONFIG.w));
+function sensitivity(rows: Case[], submitted: number, referenceWeight: number) {
+  const reference = rows.map(row => row.final);
   const labeled = rows.filter(r => r.human && r.gap !== 2).length;
-  const weights = new Set<number>([...PROTOCOL.sensitivityWeights, ARTICLE_CONFIG.w]);
+  const weights = new Set<number>([...PROTOCOL.sensitivityWeights, referenceWeight]);
   return [...weights].sort((a, b) => a - b).map(w => {
     const truth: ClassName[] = [], pred: ClassName[] = [];
     let changed = 0, classified = 0, missingVotes = 0;
@@ -251,12 +255,14 @@ function supporting(rows: Case[], labeled: Labeled[], inputs: readonly (RowResul
   };
 }
 
-/** Fixed protocol. All comparisons use the same labeled, classified conversations in input order. */
+/** All comparisons use the same labeled, classified conversations in input order. */
 export function computeFinalEvaluation(inputs: readonly (RowResult | EvaluationConversation)[], config: FinalEvaluationConfig = {}, audit?: IntervalAudit) {
-  for (const key of Object.keys(ARTICLE_CONFIG) as (keyof typeof ARTICLE_CONFIG)[]) {
+  const w = config.w ?? ARTICLE_CONFIG.w;
+  if (!isFusionParams({ w })) throw new Error('Choose a weight from 0 to 1.');
+  for (const key of ['seed', 'resamples'] as const) {
     if (config[key] !== undefined && config[key] !== ARTICLE_CONFIG[key]) throw new Error(`Fixed evaluation requires ${key} = ${ARTICLE_CONFIG[key]}.`);
   }
-  const rows = inputs.flatMap(asCase);
+  const rows = inputs.flatMap(row => asCase(row, w));
   const labeled = rows.filter((r): r is Labeled => !!r.human);
   const classified = rows.filter((r): r is Case & { final: ClassName } => r.final !== 'review');
   const compared = labeled.filter((r): r is Compared => r.final !== 'review');
@@ -278,7 +284,7 @@ export function computeFinalEvaluation(inputs: readonly (RowResult | EvaluationC
   const standalone = (method: 'm1' | 'm2') => allTruth.length === truth.length ? overall[method] :
     performance(allTruth, labeled.map(r => r[method]), full, audit);
   return {
-    metadata: { ...ARTICLE_CONFIG, submitted: inputs.length, n: rows.length, excluded: inputs.length - rows.length, labeledCount: labeled.length,
+    metadata: { ...ARTICLE_CONFIG, w, submitted: inputs.length, n: rows.length, excluded: inputs.length - rows.length, labeledCount: labeled.length,
       compared: compared.length, reviews: rows.length - classified.length, majority, intervalLevel: 1 - PROTOCOL.alpha },
     distributions: { human: counts(allTruth), m1: counts(rows.map(r => r.m1)), m2: counts(rows.map(r => r.m2)),
       final: counts(classified.map(r => r.final)) },
@@ -286,7 +292,7 @@ export function computeFinalEvaluation(inputs: readonly (RowResult | EvaluationC
     matrices, perClass: perClass(matrices.final.raw), distance: distance(compared),
     paired: { m1: paired(truth, final, m1, audit), m2: paired(truth, final, m2, audit) },
     cascade: behavior(rows, compared), changes: { m1: changes(compared, 'm1'), m2: changes(compared, 'm2') },
-    sensitivity: sensitivity(rows, inputs.length),
+    sensitivity: sensitivity(rows, inputs.length, w),
     supporting: supporting(rows, labeled, inputs)
   };
 }

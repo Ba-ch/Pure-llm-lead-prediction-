@@ -1,3 +1,4 @@
+import { activeWeight } from '../fusion';
 import { DIGITS, DIGIT_CLASS_RANGE } from '../scoring';
 import { positionBias } from '../positionBias';
 import { CLASSES, type RowResult } from '../types';
@@ -33,7 +34,7 @@ export function methodDetails(row: RowResult): string {
     ${item('gap', fusion.gap ?? '—')}
     ${item('step', fusion.step)}
     ${fusion.fusedMass === undefined ? '' : item('fusedMass', percent(fusion.fusedMass))}
-    ${row.run ? item('w', row.run.fusionParams.w) : ''}
+    ${item('w', activeWeight(row))}
     ${item('finalClass', fusion.finalClass)}
   </div>`;
 }

@@ -46,7 +46,10 @@ export function reportNotes(r: FinalEvaluation, group?: RunGroup) {
   if (run?.scoringVersion) notes.push(`Scoring ${run.scoringVersion} · temperature ${run.temperature} · candidate counts M1 ${run.top_logprobs}, M2 ${run.abcTopLogprobs ?? run.top_logprobs} · order ${run.abcOrder} · bias seed ${run.biasSeed ?? 'unrecorded'}.`);
   if (run?.digitPromptHash && run.abcPromptHash) notes.push(`Prompt fingerprints (SHA-256) · Method 1 ${run.digitPromptHash} · Method 2 ${run.abcPromptHash}.`);
   if (run && run.fusionParams.w !== m.w) {
-    notes.push(`The saved scoring weight was ${run.fusionParams.w}. The article analysis replays the fixed evaluation weight above.`);
+    notes.push(`The saved scoring weight was ${run.fusionParams.w}. This report uses the evaluation weight shown above.`);
+  }
+  if (group?.rows.some(row => row.fusionWeightOverride !== undefined)) {
+    notes.push('The fusion weights were adjusted on Results. Treat this comparison as exploratory.');
   }
   if (m.labeledCount) notes.push(`${m.intervalLevel * 100}% percentile intervals use ${m.resamples} bootstrap draws with seed ${m.seed}. Estimates are observed scores. Paired comparisons use identical sampled indices. Cohen’s kappa uses quadratic weights. Classes with no support or predictions contribute zero to macro-F1.`);
   if (m.compared) notes.push(`Shared comparisons use ${m.compared} labeled, classified conversations. The majority baseline predicts ${m.majority}, the most frequent human label on these rows, for every draw. Ties follow ${CLASSES.join(', ')} order.`);
@@ -173,7 +176,7 @@ export function reportTables(r: FinalEvaluation, context?: ReportContext): Repor
   add('raters', 'Inter-annotator agreement', r.supporting.interAnnotator.n, [r.supporting.interAnnotator]);
   add('position-bias', 'Position bias across option orders', r.supporting.positionBias.n, [r.supporting.positionBias]);
   if (context) {
-    const comparison = providerComparison(context.peers, context.group);
+    const comparison = providerComparison(context.peers, context.group, m.w);
     add('providers', 'Final class on shared provider rows', comparison[0]?.n ?? 0, comparison, [], { section: 'providers' });
   }
   for (const t of tables) {

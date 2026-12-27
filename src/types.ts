@@ -96,6 +96,8 @@ export interface RowResult {
   digit?: DigitResult;
   abc?: AbcResult;
   fusion?: FusionResult;
+  /** Optional local adjustment. Keep the original run settings available for reset. */
+  fusionWeightOverride?: number;
   label?: ClassName;
   label2?: ClassName;
   error?: string;

@@ -9,7 +9,7 @@ import type { LlmSettings } from './types';
 const outputRule = defaultPrompt.trimEnd().split(/\r?\n/).slice(-2).join('\n');
 export function digitPrompt(custom: string | null): string {
   const base = (custom?.trim() || defaultPrompt.trimEnd()).replaceAll('\r\n', '\n');
-  return base.endsWith(outputRule) ? base : `${base}\n\n${outputRule}`;
+  return base.endsWith(outputRule) ? base : `${base.replace(outputRule, '').trimEnd()}\n\n${outputRule}`;
 }
 
 export function digitDiagnostics() {

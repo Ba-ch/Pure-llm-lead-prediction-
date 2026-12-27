@@ -4,6 +4,7 @@ import { caption, fileName } from '../articleExports';
 import { addFormHelp, fieldLabel } from './help';
 import { mountFinalEvaluation } from './finalEvaluation';
 import { mountResultTable } from './resultTable';
+import { mountFusionWeights } from './fusionWeights';
 import { methodDetails } from './methodDetails';
 import { parseConversation } from '../parse';
 import { downloadDictionary, downloadResultsCsv } from '../resultExport';
@@ -30,6 +31,7 @@ function renderRun(host: HTMLElement, group: RunGroup, peers: RunGroup[]) {
   host.innerHTML = `
       <details class="panel article-fold" open>
         <summary>Conversation results</summary>
+        <div id="r-weights"></div>
         <div class="row">
           <button id="r-download">Download CSV</button>
           <button id="r-download-details" class="secondary">Download detailed CSV</button>
@@ -66,7 +68,7 @@ function renderRun(host: HTMLElement, group: RunGroup, peers: RunGroup[]) {
   const download = $<HTMLButtonElement>('r-download');
   const detailed = $<HTMLButtonElement>('r-download-details');
   $('r-dictionary').onclick = () => downloadDictionary(fileName(group, results.length, 'dictionary', 'csv'));
-  mountResultTable($('r-browser'), rows,
+  const refreshTable = mountResultTable($('r-browser'), rows,
     row => showConversation($<HTMLDialogElement>('r-conversation'), row),
     matches => {
       $('r-row-caption').textContent = caption(group, matches.length);
@@ -77,7 +79,12 @@ function renderRun(host: HTMLElement, group: RunGroup, peers: RunGroup[]) {
       }, fileName(group, matches.length, 'details', 'csv'));
     }
   );
-  mountFinalEvaluation($('r-final-eval'), rows, group, peers);
+  const refreshEvaluation = () => mountFinalEvaluation($('r-final-eval'), rows, group, peers);
+  mountFusionWeights($('r-weights'), rows, () => {
+    refreshTable();
+    refreshEvaluation();
+  });
+  refreshEvaluation();
 }
 
 function showConversation(dialog: HTMLDialogElement, row: RowResult): void {

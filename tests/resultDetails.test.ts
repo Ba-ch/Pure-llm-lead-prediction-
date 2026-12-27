@@ -2,6 +2,7 @@ import Papa from 'papaparse';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { __setFakeDbForTests } from '../src/cache';
 import { DEFAULT_FUSION_PARAMS } from '../src/fusion';
+import { scoreDigit, abcFromLogprobs } from '../src/scoring';
 import { positionBias, samplePositions } from '../src/positionBias';
 import { downloadBlob } from '../src/csv';
 import { exportResultsCsv, exportResultsJson, importResultsJson } from '../src/resultExport';
@@ -108,6 +109,118 @@ describe('detailed scoring results', () => {
     await vi.waitFor(() => expect(state.results[0]?.digit).toEqual(firstScore));
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(host.querySelector('#s-status')?.textContent).toContain('0 API calls');
+  });
+
+  it('shows both original prompts, reverses edited signals and caches the methods independently', async () => {
+    const cache = new Map<string, unknown>();
+    __setFakeDbForTests({
+      get: async key => cache.get(key),
+      put: async (key, value) => { cache.set(key, value); },
+      clear: async () => cache.clear()
+    });
+    const sent: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, request: RequestInit) => {
+      const prompt: string = JSON.parse(String(request.body)).messages[0].content;
+      sent.push(prompt);
+      const token = prompt.includes('ASCII') ? '2' : 'B';
+      const top_logprobs = Array.from({ length: 10 }, (_, i) => ({ token: i ? 'other' + i : token, logprob: -i }));
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: token }, logprobs: { content: [{ token, top_logprobs }] } }]
+      }));
+    }));
+    state.connection = { ...state.connection, settings: { ...state.connection.settings,
+      concurrency: 1, baseUrl: 'https://model.example.test/v1', model: 'test-model' } };
+    state.rows = [{ id: '1', rawText: originalText, anonymised: scoredText }];
+    const host = document.createElement('div');
+    renderScoring(host);
+    const digit = host.querySelector<HTMLTextAreaElement>('#s-custom')!;
+    const abc = host.querySelector<HTMLTextAreaElement>('#s-custom-abc')!;
+    const originalDigit = digit.value, originalAbc = abc.value;
+    expect(originalDigit).toContain('Signaux positifs');
+    expect(originalAbc).toContain('C = hot');
+    const run = host.querySelector<HTMLButtonElement>('#s-run')!;
+    const start = async () => {
+      run.click();
+      await vi.waitFor(() => expect(run.disabled).toBe(false));
+      expect(state.results[0]?.status).toBe('ok');
+    };
+    host.querySelector<HTMLInputElement>('#s-bias-n')!.value = '1';
+    digit.value += '\nSignal personnalisé';
+    abc.value = abc.value.replace('C = hot :', 'C = hot : réservation,');
+    await start();
+    expect(sent[0]).toMatch(/Signal personnalisé[^]*ASCII/);
+    expect(sent[0].match(/ASCII/g)).toHaveLength(1);
+    expect(sent[1]).toContain('C = hot : réservation,');
+    expect(sent[2]).toMatch(/A = hot : réservation,[^]*B = warm[^]*C = cold/);
+    const edited = state.results[0].run!;
+    host.querySelector<HTMLButtonElement>('#s-custom-reset')!.click();
+    expect(digit.value).toBe(originalDigit);
+    expect(abc.value).toContain('réservation,');
+    await start();
+    expect(sent).toHaveLength(4);
+    expect(state.results[0].run?.abcPromptHash).toBe(edited.abcPromptHash);
+    expect(state.results[0].run?.digitPromptHash).not.toBe(edited.digitPromptHash);
+    abc.value = 'Missing class descriptions';
+    run.click();
+    expect(host.querySelector('#s-status')?.textContent).toContain('A = cold');
+    host.querySelector<HTMLButtonElement>('#s-custom-abc-reset')!.click();
+    expect(abc.value).toBe(originalAbc);
+    await start();
+    expect(sent).toHaveLength(6);
+    expect(state.results[0].run?.abcPromptHash).not.toBe(edited.abcPromptHash);
+  });
+
+  it('reweights the full current run locally and keeps filters, reports and exports in sync', ({ onTestFinished }) => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const rows = importResultsJson(JSON.stringify(['B', 'C', 'A'].map((token, i) => ({
+      id: String(i), label: 'warm', digit: scoreDigit([{ token: '2', logprob: 0 }]),
+      abc: abcFromLogprobs([{ token, logprob: 0 }]),
+      run: { provider: 'openai', model: 'fixture', abcOrder: 'abc', fusionParams: { w: 0.7 } }
+    }))));
+    state.results = rows;
+    const host = document.createElement('div');
+    document.body.append(host);
+    onTestFinished(() => host.remove());
+    renderResults(host);
+    const input = (id: string) => host.querySelector<HTMLInputElement>('#r-weight-' + id)!;
+    const final = host.querySelector<HTMLSelectElement>('#r-final')!;
+    final.value = 'warm';
+    final.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(host.querySelector('#r-table tbody')?.childElementCount).toBe(0);
+    expect(input('digit').value).toBe('0.7');
+    host.querySelector<HTMLButtonElement>('#r-final-eval [aria-label="Row-normalized"]')!.click();
+    input('slider').value = '0.4';
+    input('slider').dispatchEvent(new Event('input'));
+    expect(input('abc').value).toBe('0.6');
+    input('abc').value = '0.8';
+    input('abc').dispatchEvent(new Event('input'));
+    expect(input('digit').value).toBe('0.2');
+    expect(rows[0].fusion?.finalClass).toBe('cold');
+    host.querySelector<HTMLButtonElement>('#r-apply-weights')!.click();
+    expect(rows.map(r => r.fusion?.finalClass)).toEqual(['warm', 'review', 'cold']);
+    expect(rows[0].fusion?.fusedMass).toBeCloseTo(0.8);
+    expect(host.querySelector('#r-table tbody')?.childElementCount).toBe(1);
+    expect(host.querySelector('#r-final-eval')?.textContent).toContain('w = 0.2');
+    expect(host.querySelector('[data-matrix="normalized"]:not([hidden])')).not.toBeNull();
+    expect(host.querySelector('#r-weight-status')?.textContent).toContain('1 final class changed');
+    expect(readCsv(exportResultsCsv(rows))[0]).toMatchObject({ w: '0.2', final_class: 'warm', fusionValidated: 'false' });
+    const imported = importResultsJson(exportResultsJson(rows, false));
+    expect(imported[0].fusion).toEqual(rows[0].fusion);
+    expect(imported[0].run?.fusionParams.w).toBe(0.7);
+    expect(() => importResultsJson(JSON.stringify([{ ...rows[0], fusionWeightOverride: -1 }]))).toThrow();
+    state.results = [{ status: 'error', id: 'legacy', excerpt: '', textAnonymised: '' }, ...imported];
+    state.results[0].fusionWeightOverride = 0.2;
+    renderResults(host);
+    expect(input('digit').value).toBe('0.2');
+    host.querySelector<HTMLButtonElement>('#r-reset-weights')!.click();
+    expect(input('digit').value).toBe('0.7');
+    expect(imported[0].fusion?.finalClass).toBe('cold');
+    expect(imported[0].fusionWeightOverride).toBeUndefined();
+    renderResults(host);
+    expect(input('digit').value).toBe('0.7');
+    expect(host.querySelector('#r-count')?.textContent).toContain('3 scored, 0 invalid, 1 errors');
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it('scores only the requested first rows and keeps the rest loaded for the next run', async () => {

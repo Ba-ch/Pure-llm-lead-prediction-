@@ -13,7 +13,7 @@ function selectFilter(id: string, label: string, options: string): string {
 export function mountResultTable(
   host: HTMLElement, rows: readonly RowResult[],
   openConversation: (row: RowResult) => void, onFilter: (matches: readonly RowResult[]) => void
-): void {
+): () => void {
   // Keep columns stable even when a page has no sampled conversations.
   const bias = rows.some(row => row.biasStatus);
   const fields = [
@@ -97,7 +97,7 @@ export function mountResultTable(
     button('last').disabled = button('next').disabled = page >= pages;
   }
 
-  function applyFilters(): void {
+  function applyFilters(requestedPage = 1): void {
     const query = input('search').value.trim().toLowerCase();
     const min = input('min').valueAsNumber, max = input('max').valueAsNumber;
     const status = select('status').value, finalClass = select('final').value;
@@ -121,7 +121,7 @@ export function mountResultTable(
       return !query || row.id.toLowerCase().includes(query) || row.excerpt.toLowerCase().includes(query)
         || row.textAnonymised.toLowerCase().includes(query);
     });
-    showPage(1);
+    showPage(requestedPage);
     if (invalidRange) host.querySelector('#r-range')!.textContent = 'Use scores from 0 to 100 with the minimum at or below the maximum.';
     onFilter(matches);
   }
@@ -148,6 +148,7 @@ export function mountResultTable(
     if (row) openConversation(row);
   };
   applyFilters();
+  return () => applyFilters(page);
 }
 
 function classTag(value?: ClassName | 'review'): string {

@@ -1,4 +1,4 @@
-import { fuseCascade } from './fusion';
+import { activeWeight, fuseCascade } from './fusion';
 import { accuracy, kappaQuadratic, macroF1 } from './metrics';
 import { CLASS_INDEX, type ClassName, type FusionOptions, type FusionParams,
   type FusionResult, type FusionStep, type RowResult } from './types';
@@ -52,5 +52,5 @@ export function evaluateCascade(
   rows: readonly RowResult[], params?: FusionParams, options: FusionOptions = {}
 ): Evaluation {
   return evaluatePredictions(rows, row =>
-    fuseCascade(row.digit, row.abc, params ?? row.run?.fusionParams, options));
+    fuseCascade(row.digit, row.abc, params ?? { w: activeWeight(row) }, options));
 }

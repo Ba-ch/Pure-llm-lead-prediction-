@@ -136,7 +136,7 @@ it('shows help on all result columns and selectively elsewhere', () => {
   document.body.append(host);
   for (const render of [renderSettings, renderData, renderScoring, renderErrors, renderResults]) {
     render(host);
-    const explainedControls = ['top_logprobs', 'maxTokensParam', 'customPatterns', 'fusion', 'N', 'includeOriginal'];
+    const explainedControls = ['top_logprobs', 'maxTokensParam', 'customPatterns', 'fusion', 'w', 'N', 'includeOriginal'];
     for (const control of host.querySelectorAll<HTMLElement>('input, select, textarea')) {
       const name = control.dataset.helpKey!;
       documented(name);

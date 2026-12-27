@@ -147,7 +147,9 @@ it('keeps fixed report settings independent of stored settings and preserves zer
   expect(r.supporting.positionBias.agreementRate).toBe(1);
   expect(r.supporting.hot.m1.brier).toBeCloseTo(0.34 ** 2);
   expect(r.supporting.hot.m2.brier).toBe(0);
-  expect(() => computeFinalEvaluation([], JSON.parse('{"w":0.3}'))).toThrow(/Fixed evaluation/);
+  expect(computeFinalEvaluation([], { w: 0.3 }).metadata.w).toBe(0.3);
+  expect(() => computeFinalEvaluation([], { w: 1.01 })).toThrow(/weight/);
+  expect(() => computeFinalEvaluation([], JSON.parse('{"seed":17}'))).toThrow(/Fixed evaluation/);
 });
 
 it('exports documented tables with protocol information, both matrix views and escaped IDs', () => {

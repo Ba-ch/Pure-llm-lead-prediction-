@@ -1,4 +1,4 @@
-import { DEFAULT_FUSION_PARAMS, fuseCascade, isFusionParams } from './fusion';
+import { activeWeight, DEFAULT_FUSION_PARAMS, fuseCascade, isFusionParams } from './fusion';
 import { dataDictionary } from './fieldHelp';
 import { positionBias } from './positionBias';
 import { abcFromProbabilities, DIGITS, scoreFromDigits } from './scoring';
@@ -40,8 +40,8 @@ export function exportResultsCsv(results: readonly RowResult[], options?: { incl
       final_class: fusion?.finalClass,
       step: fusion?.step,
       fusedMass: fusion?.fusedMass,
-      w: run?.fusionParams.w,
-      fusionValidated: run?.fusionValidated,
+      w: activeWeight(r),
+      fusionValidated: r.fusionWeightOverride === undefined ? run?.fusionValidated : false,
       label: r.label,
       label_2: r.label2,
       error: spreadsheetText(r.error),
@@ -114,7 +114,9 @@ export function importResultsJson(text: string, sourceName?: string): RowResult[
           run?.scoringVersion, run?.digitPromptHash, run?.abcPromptHash].some(value =>
           value != null && typeof value !== 'string')) throw fail();
 
+    if (row.fusionWeightOverride !== undefined && !isFusionParams({ w: row.fusionWeightOverride })) throw fail();
     const result: RowResult = {
+      fusionWeightOverride: row.fusionWeightOverride,
       id: row.id, status, excerpt: row.excerpt ?? '', textAnonymised: row.textAnonymised ?? '',
       digitModelVersion: row.digitModelVersion, abcModelVersion: row.abcModelVersion,
       textOriginal: row.textOriginal, label, label2, error: row.error, biasClass, biasStatus, biasError: row.biasError
@@ -164,7 +166,7 @@ export function importResultsJson(text: string, sourceName?: string): RowResult[
     }
     // Replaying the fixed cascade also upgrades historical rows that have no step.
     if (result.status === 'ok' || result.status === 'invalid_output' || (row.fusion && result.status === status)) {
-      result.fusion = fuseCascade(result.digit, result.abc, result.run?.fusionParams);
+      result.fusion = fuseCascade(result.digit, result.abc, { w: activeWeight(result) });
     }
     return result;
   });
