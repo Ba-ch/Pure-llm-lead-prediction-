@@ -6,6 +6,7 @@ import { abcFromLogprobs, scoreDigit } from '../src/scoring';
 import { exportResultsCsv, exportResultsJson, importResultsJson } from '../src/resultExport';
 import type { RowResult } from '../src/types';
 import { renderData } from '../src/ui/data';
+import { renderComparison } from '../src/ui/comparison';
 import { renderErrors } from '../src/ui/errors';
 import { mountResultTable } from '../src/ui/resultTable';
 import { renderResults } from '../src/ui/results';
@@ -134,7 +135,7 @@ it('shows help on all result columns and selectively elsewhere', () => {
   state.results = [row, invalid];
   const host = document.createElement('div');
   document.body.append(host);
-  for (const render of [renderSettings, renderData, renderScoring, renderErrors, renderResults]) {
+  for (const render of [renderSettings, renderData, renderScoring, renderErrors, renderComparison, renderResults]) {
     render(host);
     const explainedControls = ['top_logprobs', 'maxTokensParam', 'customPatterns', 'fusion', 'w', 'N', 'includeOriginal'];
     for (const control of host.querySelectorAll<HTMLElement>('input, select, textarea')) {

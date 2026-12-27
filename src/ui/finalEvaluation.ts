@@ -32,7 +32,7 @@ function folded(title: string) {
   return details;
 }
 
-function renderTable(t: ReportTable, group: RunGroup) {
+export function renderTable(t: ReportTable, group?: RunGroup) {
   const box = element('div', '', 'article-numbers');
   const wrap = element('div', '', 'table-wrap');
   const table = element('table');
@@ -67,7 +67,8 @@ function renderTable(t: ReportTable, group: RunGroup) {
     }
   }
   wrap.append(table);
-  box.append(wrap, element('p', caption(group, t.n), 'article-caption'));
+  box.append(wrap);
+  if (group) box.append(element('p', caption(group, t.n), 'article-caption'));
   for (const note of t.notes) box.append(element('p', note, 'article-note'));
   return box;
 }

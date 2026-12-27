@@ -21,6 +21,12 @@ export function exportResultsCsv(results: readonly RowResult[], options?: { incl
     const run = r.run;
     const summary = {
       id: spreadsheetText(r.id),
+      provider: run?.provider,
+      model: spreadsheetText(run?.model),
+      scoringVersion: spreadsheetText(run?.scoringVersion),
+      digitPromptHash: spreadsheetText(run?.digitPromptHash),
+      abcPromptHash: spreadsheetText(run?.abcPromptHash),
+      abc_order: run?.abcOrder,
       excerpt: spreadsheetText(r.excerpt),
       score: detailed ? digit?.score : digit?.score?.toFixed(2),
       status: r.status,
@@ -60,20 +66,14 @@ export function exportResultsCsv(results: readonly RowResult[], options?: { incl
     return {
       ...summary,
       ...digitProbabilities,
-      scoringVersion: spreadsheetText(run?.scoringVersion),
-      digitPromptHash: spreadsheetText(run?.digitPromptHash),
-      abcPromptHash: spreadsheetText(run?.abcPromptHash),
       biasSeed: run?.biasSeed,
       digitModelVersion: spreadsheetText(r.digitModelVersion),
       abcModelVersion: spreadsheetText(r.abcModelVersion),
-      abc_order: run?.abcOrder,
       top_logprobs: run?.top_logprobs,
       abcTopLogprobs: run?.abcTopLogprobs ?? run?.top_logprobs,
       logprobs: run?.logprobs,
       max_tokens: run?.max_tokens,
       temperature: run?.temperature,
-      provider: run?.provider,
-      model: spreadsheetText(run?.model),
       conversation_as_scored: spreadsheetText(r.textAnonymised),
       ...(options.includeOriginal ? { conversation_original: spreadsheetText(r.textOriginal) } : {})
     };

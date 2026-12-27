@@ -5,6 +5,7 @@ import { renderSettings } from './ui/settings';
 import { renderData } from './ui/data';
 import { refreshScoringRows, renderScoring } from './ui/scoring';
 import { renderResults } from './ui/results';
+import { renderComparison } from './ui/comparison';
 import { renderErrors } from './ui/errors';
 import { hydrateSettings, state } from './ui/state';
 
@@ -30,12 +31,13 @@ const hosts: Record<TabId, HTMLElement> = {
   data:     document.createElement('div'),
   scoring:  document.createElement('div'),
   results:  document.createElement('div'),
+  comparison: document.createElement('div'),
   errors:   document.createElement('div')
 };
 for (const h of Object.values(hosts)) main.appendChild(h);
 
 const rendered: Record<TabId, boolean> = {
-  settings: false, data: false, scoring: false, results: false, errors: false
+  settings: false, data: false, scoring: false, results: false, comparison: false, errors: false
 };
 
 mountTabs(nav, (id: TabId) => {
@@ -55,6 +57,7 @@ mountTabs(nav, (id: TabId) => {
     case 'data':     renderData(hosts.data); break;
     case 'scoring':  renderScoring(hosts.scoring); break;
     case 'results':  renderResults(hosts.results); break;
+    case 'comparison': renderComparison(hosts.comparison); break;
     case 'errors':   renderErrors(hosts.errors); break;
   }
 });

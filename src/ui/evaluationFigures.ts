@@ -39,25 +39,39 @@ function figure(id: string, title: string, note: string, width: number, height: 
 function performancePlot(result: FinalEvaluation) {
   const systems = ['final', 'm1', 'm2', 'majority'] as const;
   const colors = { final: teal, m1: blue, m2: violet, majority: muted };
+  return intervalPlot(systems.map(system => ({
+    name: systemNames[system], color: colors[system], estimates: result.overall[system]
+  })), result.metadata.compared, result.metadata.intervalLevel);
+}
+
+type Series = { name: string; color: string; estimates: FinalEvaluation['overall']['m1'] };
+
+export function comparisonPlot(results: Series['estimates'][], n: number, level: number) {
+  return intervalPlot(results.map((estimates, i) => ({
+    name: 'R' + (i + 1), color: [teal, blue, violet, muted][i % 4], estimates
+  })), n, level);
+}
+
+function intervalPlot(series: Series[], n: number, level: number) {
+  const height = series.length * 20 + 42;
   const measures = { macroF1: 'Macro-F1', accuracy: 'Accuracy', weightedKappa: 'Quadratic weighted kappa' };
   let body = '';
   (Object.keys(measures) as (keyof typeof measures)[]).forEach((key, group) => {
-    const y = 79 + group * 122;
+    const y = 79 + group * height;
     const signed = key === 'weightedKappa';
     const x = (v: number) => 118 + (signed ? (v + 1) / 2 : v) * 292;
     body += label(18, y, measures[key], 'start', 14, ink, 700);
     for (const tick of signed ? [-1, -0.5, 0, 0.5, 1] : [0, 0.25, 0.5, 0.75, 1]) {
-      body += `<path d="M${x(tick)} ${y + 10}v78" stroke="${tick === 0 ? '#97a8ba' : '#e1e8f0'}"/>`;
-      body += label(x(tick), y + 104, String(tick), 'middle', 12);
+      body += `<path d="M${x(tick)} ${y + 10}v${height - 44}" stroke="${tick === 0 ? '#97a8ba' : '#e1e8f0'}"/>`;
+      body += label(x(tick), y + height - 18, String(tick), 'middle', 12);
     }
-    systems.forEach((system, i) => {
-      const { point, lo, hi } = result.overall[system][key];
+    series.forEach(({ name, color, estimates }, i) => {
+      const { point, lo, hi } = estimates[key];
       const cy = y + 19 + i * 20;
-      const color = colors[system];
-      body += label(18, cy + 5, systemNames[system], 'start', 14, color, system === 'final' ? 700 : 400);
+      body += label(18, cy + 5, name, 'start', 14, color, i === 0 ? 700 : 400);
       body += label(492, cy + 5, decimal(point), 'end', 14, ink);
       if (point === null) return;
-      body += `<g stroke="${color}"><title>${systemNames[system]} · ${measures[key]} ${decimal(point)} · ${result.metadata.intervalLevel * 100}% CI [${decimal(lo)}, ${decimal(hi)}]</title>`;
+      body += `<g stroke="${color}"><title>${name} · ${measures[key]} ${decimal(point)} · ${level * 100}% CI [${decimal(lo)}, ${decimal(hi)}]</title>`;
       if (lo !== null && hi !== null) {
         body += `<path d="M${x(lo)} ${cy}H${x(hi)} M${x(lo)} ${cy - 4}v8 M${x(hi)} ${cy - 4}v8" stroke-width="2"/>`;
       }
@@ -65,7 +79,7 @@ function performancePlot(result: FinalEvaluation) {
     });
   });
   return figure('performance', 'Performance on shared conversations',
-    `n = ${result.metadata.compared} · Points show estimates, lines show ${result.metadata.intervalLevel * 100}% intervals.`, 510, 448, body);
+    `n = ${n} · Points show estimates, lines show ${level * 100}% intervals.`, 510, 82 + 3 * height, body);
 }
 
 type Bar = { name: string; value: number | null; color: string };
@@ -140,9 +154,14 @@ export function evaluationGraphs(r: FinalEvaluation) {
 
 /** A shared color scale across all three systems keeps equal values visually comparable. */
 export function matrixFigure(r: FinalEvaluation, system: keyof FinalEvaluation['matrices'], view: 'raw' | 'normalized') {
+  return matrixPlot(r.matrices[system], system, view, r.metadata.compared,
+    Math.max(1, ...Object.values(r.matrices).flatMap(m => m.raw.flat())));
+}
+
+export function matrixPlot(matrix: FinalEvaluation['matrices']['final'], system: keyof FinalEvaluation['matrices'],
+  view: 'raw' | 'normalized', n: number, maxCount: number) {
   const normalized = view === 'normalized';
-  const max = normalized ? 1 : Math.max(1, ...Object.values(r.matrices).flatMap(m => m.raw.flat()));
-  const matrix = r.matrices[system];
+  const max = normalized ? 1 : maxCount;
   let body = label(211, 78, 'Predicted class', 'middle', 14, ink, 700);
   body += label(14, 102, 'Human', 'start', 14, ink, 700);
   CLASSES.forEach((human, i) => {
@@ -163,7 +182,7 @@ export function matrixFigure(r: FinalEvaluation, system: keyof FinalEvaluation['
     });
   });
   return figure(`matrix-${system}-${view}`, systemNames[system] + ' confusion matrix',
-    `n = ${r.metadata.compared} · ${normalized ? 'Percentage within each human label' : 'Conversation counts'}`, 364, 326, body);
+    `n = ${n} · ${normalized ? 'Percentage within each human label' : 'Conversation counts'}`, 364, 326, body);
 }
 
 /** Preserve the original score histogram and occupied-bin calibration curves in the supplement. */

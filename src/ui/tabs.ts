@@ -1,10 +1,11 @@
 /** Tab navigation. */
-export type TabId = 'settings' | 'data' | 'scoring' | 'results' | 'errors';
+export type TabId = 'settings' | 'data' | 'scoring' | 'results' | 'comparison' | 'errors';
 export const TABS: { id: TabId; label: string }[] = [
   { id: 'settings', label: 'Settings' },
   { id: 'data',     label: 'Data' },
   { id: 'scoring',  label: 'Scoring' },
   { id: 'results',  label: 'Results' },
+  { id: 'comparison', label: 'Model comparison' },
   { id: 'errors',   label: 'Errors' }
 ];
 

@@ -36,7 +36,7 @@ The app opens at **http://localhost:5173**
 
 - Choose a **CSV, XLSX, or JSONL** file
 - Select the **conversation column** (required)
-- Optionally select **label** and **label_2** columns for evaluation
+- Optionally select one **Label column** for evaluation
 - Review **anonymization** and add custom patterns if needed.
 - Click **"Load / refresh"**
 
@@ -91,14 +91,14 @@ The app opens at **http://localhost:5173**
 
 **CSV or XLSX:**
 ```
-conversation,label,label_2
-"bot: Hello, how can I help?\nuser: I want to buy something","hot","hot"
-"bot: What brings you here?\nuser: Just browsing","cold","cold"
+conversation,label
+"bot: Hello, how can I help?\nuser: I want to buy something","hot"
+"bot: What brings you here?\nuser: Just browsing","cold"
 ```
 
 **JSONL (one JSON object per line):**
 ```json
-{"conversation":"bot: Hello\nuser: Hi","label":"hot","label_2":"hot"}
+{"conversation":"bot: Hello\nuser: Hi","label":"hot"}
 {"conversation":"bot: What brings you here?\nuser: Just browsing","label":"cold"}
 ```
 
@@ -257,11 +257,21 @@ Choose 10, 25, 50 or 100 rows per page. Both Results CSV downloads include all m
   - Perfect model is a straight line from (0,0) to (1,1)
   - If curve is below the line, the model overestimates the hot rate
 
-- **Inter-rater agreement** (if label_2 provided):
+- **Inter-rater agreement** is available for saved scoring results that include a second human label.
   - Weighted Cohen's kappa (quadratic): Ordinal agreement metric (0-1)
   - Raw agreement: Simple percent match
 
 ---
+
+### Model comparison for a paper
+
+1. Score the same conversations in the same source order for each model. Keep labels, prompts, scoring settings and weights consistent when comparing models. Clear Results filters before exporting if you want the complete run.
+2. Save one **Download detailed CSV** per run from **Results**. Original text is unnecessary. **Download CSV** also works, with shorter excerpts for matching. Older summary files may lack the model name or prompt fingerprints.
+3. Open **Model comparison**, add the run CSVs together or individually, edit the run names and choose **Compare runs**. Files are processed locally. The comparison uses the recorded final predictions and makes no model calls.
+4. Check **Conversation matching** and **Coverage** before reporting results. IDs must be unique within each file. The app excludes IDs missing from a run, conflicting conversation text and conflicting human labels. Verify the source rows yourself if full text was unavailable. Filtered exports describe only the uploaded rows.
+5. Use **Final class on shared conversations** for direct comparisons. Every run must have a human label and an automatic decision on each included conversation. Reviews, invalid rows and errors reduce global coverage. The separate within-run table uses each run’s own eligible rows. Agreement between models also includes unlabeled conversations.
+6. Paired differences subtract the second run from the first on the same rows. The 95% percentile intervals use 1,000 resamples with seed 42. Omitted draws are reported for undefined statistics. Intervals are unadjusted for multiple comparisons.
+7. Export the full report as Markdown, LaTeX or JSON, individual tables as CSV, and figures as SVG or 300 dpi PNG. Reports include the source filenames and run names. Conversation text stays out of the report.
 
 ## Data Format
 

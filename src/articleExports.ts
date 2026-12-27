@@ -54,6 +54,28 @@ const symbols: Record<string,string> = {
 };
 const escapeTex = (s: string) => s.replace(/[\\~^τμ—–·≤≥−’%$#&_{}]/g, c => symbols[c] ?? '\\' + c).replace(/[\r\n]+/g, ' ');
 
+export function manuscriptTable(table: ReportTable, captionText: string, format: 'md' | 'tex') {
+  const tex = format === 'tex';
+  const esc = tex ? escapeTex : escapeMd;
+  const parts: string[] = [];
+  const title = esc(captionText);
+  const keys = table.columns.filter(k => k !== 'ids');
+  const headers = keys.map(k => esc(FIELD_HELP[k].label));
+  const values = table.rows.map(row => keys.map(k => esc(displayCell(table, row, k))));
+  if (tex) {
+    const line = (cells: string[]) => cells.join(' & ') + ' \\\\';
+    parts.push(['\\begin{table}[htbp]', '\\centering', '\\caption{' + title + '}',
+      '\\resizebox{\\linewidth}{!}{%', '\\begin{tabular}{l' + 'r'.repeat(keys.length - 1) + '}',
+      '\\toprule', line(headers), '\\midrule', ...values.map(line), '\\bottomrule',
+      '\\end{tabular}}', ...tableNotes(table).map(note => '\\par\\small ' + esc(note)), '\\end{table}'].join('\n'));
+  } else {
+    const line = (cells: string[]) => '| ' + cells.join(' | ') + ' |';
+    parts.push('### ' + title, [line(headers), line(keys.map(() => '---')), ...values.map(line)].join('\n'),
+      ...tableNotes(table).map(esc));
+  }
+  return parts.join('\n\n');
+}
+
 export function manuscript(r: FinalEvaluation, tables: ReportTable[], group: RunGroup, format: 'md' | 'tex', matrixView: ReportTable['view'] = 'raw') {
   const tex = format === 'tex';
   const esc = tex ? escapeTex : escapeMd;
@@ -68,21 +90,7 @@ export function manuscript(r: FinalEvaluation, tables: ReportTable[], group: Run
       last = table.section;
       parts.push(heading(sections[table.section]));
     }
-    const title = esc(table.title + ' · ' + caption(group, table.n));
-    const keys = table.columns.filter(k => k !== 'ids');
-    const headers = keys.map(k => esc(FIELD_HELP[k].label));
-    const values = table.rows.map(row => keys.map(k => esc(displayCell(table, row, k))));
-    if (tex) {
-      const line = (cells: string[]) => cells.join(' & ') + ' \\\\';
-      parts.push(['\\begin{table}[htbp]', '\\centering', '\\caption{' + title + '}',
-        '\\resizebox{\\linewidth}{!}{%', '\\begin{tabular}{l' + 'r'.repeat(keys.length - 1) + '}',
-        '\\toprule', line(headers), '\\midrule', ...values.map(line), '\\bottomrule',
-        '\\end{tabular}}', ...tableNotes(table).map(note => '\\par\\small ' + esc(note)), '\\end{table}'].join('\n'));
-    } else {
-      const line = (cells: string[]) => '| ' + cells.join(' | ') + ' |';
-      parts.push('### ' + title, [line(headers), line(keys.map(() => '---')), ...values.map(line)].join('\n'),
-        ...tableNotes(table).map(esc));
-    }
+    parts.push(manuscriptTable(table, table.title + ' · ' + caption(group, table.n), format));
   }
   parts.push(heading('Evaluation methods and parameters'), ...reportNotes(r, group).map(esc));
   return parts.join('\n\n') + '\n';

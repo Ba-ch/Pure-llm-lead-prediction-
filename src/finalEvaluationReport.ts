@@ -211,7 +211,8 @@ export function displayCell(t: ReportTable, row: TableRow, key: string): string 
   if (Array.isArray(value)) return JSON.stringify(value);
   if (typeof value === 'boolean') return value ? 'Yes' : 'No';
   if (typeof value !== 'number') return value;
-  if (t.view === 'normalized' || ['coverage','validCoverage','share','agreementRate'].includes(key)) return percent(value);
+  if (t.view === 'normalized' || ['coverage','validCoverage','matchedCoverage','modelAgreement','share','agreementRate'].includes(key)) return percent(value);
+  if (t.id === 'matching') return String(value);
   if (integers.has(key) || row.metric === measureLabel('changed')) return String(value);
   return decimal(value);
 }

@@ -90,7 +90,7 @@ function counts(values: readonly ClassName[]) {
 const metrics = { macroF1, accuracy, weightedKappa: kappaQuadratic };
 type Metric = keyof typeof metrics;
 
-function quality(truth: ClassName[], pred: ClassName[]) {
+export function quality(truth: ClassName[], pred: ClassName[]) {
   return {
     macroF1: truth.length ? macroF1(truth, pred) : null,
     accuracy: finite(accuracy(truth, pred)), weightedKappa: finite(kappaQuadratic(truth, pred))
@@ -112,7 +112,7 @@ function sampled(truth: ClassName[], pred: ClassName[], name: Metric) {
 /** Optional display diagnostics, keyed by the returned estimate without changing its schema. */
 export type IntervalAudit = Map<object, { omitted: number; mean: number }>;
 
-function performance(truth: ClassName[], pred: ClassName[], coverage: number | null, audit?: IntervalAudit) {
+export function performance(truth: ClassName[], pred: ClassName[], coverage: number | null, audit?: IntervalAudit) {
   const point = quality(truth, pred);
   function estimate(name: Metric) {
     let omitted = 0;
@@ -126,7 +126,7 @@ function performance(truth: ClassName[], pred: ClassName[], coverage: number | n
     weightedKappa: estimate('weightedKappa') };
 }
 
-function paired(truth: ClassName[], final: ClassName[], method: ClassName[], audit?: IntervalAudit) {
+export function paired(truth: ClassName[], final: ClassName[], method: ClassName[], audit?: IntervalAudit) {
   const a = quality(truth, final);
   const b = quality(truth, method);
   function difference(name: Metric) {
@@ -143,7 +143,7 @@ function paired(truth: ClassName[], final: ClassName[], method: ClassName[], aud
     weightedKappa: difference('weightedKappa') };
 }
 
-function matrix(truth: ClassName[], pred: ClassName[]) {
+export function matrix(truth: ClassName[], pred: ClassName[]) {
   const raw = confusionMatrix(truth, pred);
   const normalized = raw.map(row => {
     const support = row.reduce((sum, n) => sum + n, 0);
@@ -152,7 +152,7 @@ function matrix(truth: ClassName[], pred: ClassName[]) {
   return { raw, normalized };
 }
 
-function perClass(raw: number[][]) {
+export function perClass(raw: number[][]) {
   return CLASSES.map((label, i) => {
     const support = raw[i].reduce((sum, n) => sum + n, 0);
     const predicted = raw.reduce((sum, row) => sum + row[i], 0);

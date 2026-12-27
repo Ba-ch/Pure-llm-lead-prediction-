@@ -48,7 +48,7 @@ it('validates structured messages and CSV records and keeps empty rows without p
 });
 
 describe('human labels in Data', () => {
-  it('imports lead labels and allows a user to remap labels in both rater columns', async () => {
+  it('maps only the selected label column and ignores extra second-rater values', async () => {
     const originalRows = state.rows;
     const originalSynonyms = state.synonyms;
     const originalAnonymization = state.anon;
@@ -60,19 +60,21 @@ describe('human labels in Data', () => {
       const $ = <T extends HTMLElement>(id: string) => host.querySelector<T>(`#${id}`)!;
       const file = new File([], 'leads.csv');
       Object.defineProperty(file, 'text', {
-        value: async () => 'text,label,label_2\nFirst,Cold Lead,WARM LEAD\nSecond,Ready to Buy,Hot lead'
+        value: async () => 'text,label,label_2\nFirst,Cold Lead,Unmapped value\nSecond,Ready to Buy,Hot lead'
       });
       const input = $<HTMLInputElement>('d-file');
       Object.defineProperty(input, 'files', { value: [file] });
       input.dispatchEvent(new Event('change'));
       await vi.waitFor(() => expect($('d-count').textContent).toContain('2 rows imported'));
+      expect(host.querySelector('#d-col-label2')).toBeNull();
 
       $('d-load').click();
       expect($('d-errors').textContent).toContain('Ready to Buy');
       $<HTMLInputElement>('d-syn-hot').value = 'hot lead, Ready to Buy';
       $('d-load').click();
       expect($('d-count').textContent).toContain('2 rows ready for scoring');
-      expect(state.rows.map(row => [row.label, row.label2])).toEqual([['cold', 'warm'], ['hot', 'hot']]);
+      expect(state.rows.map(row => row.label)).toEqual(['cold', 'hot']);
+      expect(state.rows.every(row => row.label2 === undefined)).toBe(true);
 
       $<HTMLInputElement>('d-syn-warm').value += ', READY  TO BUY';
       $('d-load').click();
