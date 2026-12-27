@@ -44,6 +44,7 @@ describe('detailed scoring results', () => {
       clear: async () => { cache.clear(); }
     });
     const completion = (tokens: string[]) => new Response(JSON.stringify({
+      model: 'fixture-snapshot',
       choices: [{ message: { content: tokens[0] }, logprobs: { content: [{
         token: tokens[0], top_logprobs: tokens.map((token, index) => ({ token, logprob: -index - 1 }))
       }] } }]
@@ -54,7 +55,6 @@ describe('detailed scoring results', () => {
     vi.stubGlobal('fetch', fetch);
     state.rows = [{ id: '1', rawText: originalText, anonymised: scoredText, label: 'warm' }];
     state.connection = { ...state.connection, settings: { ...state.connection.settings, baseUrl: 'https://model.example.test/v1', model: 'test-model' } };
-    state.thresholds = { low: 30, high: 70 };
     const host = document.createElement('div');
     renderScoring(host);
     host.querySelector<HTMLButtonElement>('#s-run')!.click();
@@ -64,13 +64,24 @@ describe('detailed scoring results', () => {
     download.click();
     const first = readCsv(vi.mocked(downloadBlob).mock.calls[0][1])[0];
     expect(first).toMatchObject({
-      model: 'test-model', threshold_low: '30', threshold_high: '70', tau: String(DEFAULT_FUSION_PARAMS.tau), w: String(DEFAULT_FUSION_PARAMS.w), abc_order: 'abc',
+      model: 'test-model', w: String(DEFAULT_FUSION_PARAMS.w), abc_order: 'abc',
       label: 'warm', top_digit: '5', conversation_as_scored: scoredText
     });
     expect(first.step).toBe(state.results[0].fusion?.step);
+    expect(first.digitPromptHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(first.abcPromptHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(first.biasSeed).toBe('42');
+    expect(first.digitModelVersion).toBe('fixture-snapshot');
+    expect(first.abcModelVersion).toBe('fixture-snapshot');
     expect(first).not.toHaveProperty('fusion_rule');
     expect(state.results[0].run?.fusionParams).toEqual(DEFAULT_FUSION_PARAMS);
     expect(host.querySelector('#s-fusion')).toBeNull();
+    expect(fetch.mock.calls[0][1].body).toContain('un seul chiffre de 1 à 9');
+    expect(host.querySelectorAll('.digit-bar')).toHaveLength(9);
+    expect(first).not.toHaveProperty('p_digit_0');
+    expect(Object.keys(first).filter(k => k.startsWith('p_digit_'))).toEqual(
+      ['p_digit_1','p_digit_2','p_digit_3','p_digit_4','p_digit_5','p_digit_6','p_digit_7','p_digit_8','p_digit_9']
+    );
     expect(Number(first.p_digit_5)).toBeGreaterThan(0.5);
     expect(Number(first.p_warm)).toBeGreaterThan(0.5);
     expect(first).not.toHaveProperty('conversation_original');
@@ -78,19 +89,19 @@ describe('detailed scoring results', () => {
     host.querySelector<HTMLInputElement>('#s-include-original')!.checked = true;
     download.click();
     expect(vi.mocked(downloadBlob).mock.calls[1][0]).toBe('data-dictionary.csv');
-    expect(readCsv(vi.mocked(downloadBlob).mock.calls[1][1]).map(row => row.name)).toContain('margin');
+    expect(readCsv(vi.mocked(downloadBlob).mock.calls[1][1]).map(row => row.name)).toContain('class_prob_cold');
     const second = readCsv(vi.mocked(downloadBlob).mock.calls[2][1])[0];
     expect(second.conversation_original).toBe(originalText);
     expect(JSON.parse(exportResultsJson(state.results, false)).results[0]).not.toHaveProperty('textOriginal');
     expect(JSON.parse(exportResultsJson(state.results, true)).results[0].textOriginal).toBe(originalText);
     expect(fetch).toHaveBeenCalledTimes(2);
 
-    // Reuse the same model responses with a new upper threshold at the exact intent score.
-    const score = state.results[0].digit!.score;
-    host.querySelector<HTMLInputElement>('#s-high')!.value = String(score);
+    // The cached digit probabilities must go through the same calculation.
+    expect(host.querySelector('#s-low')).toBeNull();
+    const firstScore = state.results[0].digit;
+    state.results = [];
     host.querySelector<HTMLButtonElement>('#s-run')!.click();
-    await vi.waitFor(() => expect(state.results[0].run?.thresholds.high).toBe(score));
-    expect(state.results[0].digit).toMatchObject({ classPredicted: 'warm', margin: 0 });
+    await vi.waitFor(() => expect(state.results[0]?.digit).toEqual(firstScore));
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
@@ -148,7 +159,7 @@ describe('detailed scoring results', () => {
     __setFakeDbForTests({
       get: async () => undefined, put: async () => {}, clear: async () => {}
     });
-    const responses = ['X', '3', 'X', '7', 'C', 'A', '8', 'C', 'X'];
+    const responses = ['X', 'B', 'B', '3', 'X', '7', 'C', 'A', '8', 'C', 'X'];
     const fetch = vi.fn(async () => {
       const token = responses.shift();
       const top_logprobs = Array.from({ length: 10 }, (_, i) => ({ token: i ? 'unused' + i : token, logprob: -i }));
@@ -166,18 +177,19 @@ describe('detailed scoring results', () => {
     host.querySelector<HTMLButtonElement>('#s-run')!.click();
     await vi.waitFor(() => expect(state.results).toHaveLength(4));
     expect(state.results.map(r => r.status)).toEqual(['invalid', 'invalid', 'ok', 'ok']);
+    expect(state.results[0].abc?.classPredicted).toBe('warm');
     expect(state.results[0].error).toMatch(/invalid.*no digit/);
     expect(state.results[0].fusion).toMatchObject({ step: 'missing', finalClass: 'review' });
-    expect(state.results[1].fusion).toMatchObject({ step: 'missing', finalClass: state.results[1].digit?.classPredicted });
+    expect(state.results[1].fusion).toMatchObject({ step: 'missing', gap: null, finalClass: 'review' });
     expect(state.results[1].error).toMatch(/invalid.*no letter A\/B\/C/);
     expect(state.results[2].biasClass).toBe('hot');
     expect(state.results[3].biasStatus).toBe('invalid');
-    expect(positionBias(state.results)).toEqual({ sampleCount: 4, pairCount: 1, agreementRate: 1, kappaQuadratic: null });
+    expect(positionBias(state.results)).toEqual({ sampleCount: 4, pairCount: 2, agreementRate: 1, kappaQuadratic: 1 });
     expect(readCsv(exportResultsCsv(state.results)).map(r => r.status)).toEqual(['invalid', 'invalid', 'ok', 'ok']);
     const requests = vi.mocked(globalThis.fetch).mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
     for (const body of requests) expect(body).toMatchObject({ temperature: 0, max_tokens: 1, logprobs: true, top_logprobs: 20 });
-    expect(requests[4].messages[0].content).toMatch(/A = cold[^]*B = warm[^]*C = hot/);
-    expect(requests[5].messages[0].content).toMatch(/A = hot[^]*B = warm[^]*C = cold/);
+    expect(requests[6].messages[0].content).toMatch(/A = cold[^]*B = warm[^]*C = hot/);
+    expect(requests[7].messages[0].content).toMatch(/A = hot[^]*B = warm[^]*C = cold/);
     expect(host.querySelector('#s-bias')?.textContent).toContain('100.0%');
   });
 
@@ -192,7 +204,7 @@ describe('detailed scoring results', () => {
   it('preserves older JSON rows and treats spreadsheet formulas in original text as literal text', () => {
     const row: RowResult = { status: 'error', id: '1', excerpt: 'Old result', textAnonymised: scoredText, error: 'Unavailable' };
     expect(readCsv(exportResultsCsv([row], { includeOriginal: true }))[0]).toMatchObject({
-      conversation_as_scored: scoredText, conversation_original: '', digit_expectation: '', error: 'Unavailable'
+      conversation_as_scored: scoredText, conversation_original: '', top_digit: '', error: 'Unavailable'
     });
     const textOriginal = '=1+1\nUser: Hello';
     const newerRow = { ...row, textOriginal };
@@ -204,10 +216,10 @@ describe('detailed scoring results', () => {
     const rows: RowResult[] = Array.from({ length: 28 }, (_, i) => ({
       id: String(i + 1), status: 'ok', excerpt: 'Preview',
       textAnonymised: 'user : ' + (i % 2 === 0 ? 'Request a QUOTE ' : 'Other ') + (i + 1),
-      digit: { score: 50, expectation: 4.5, topDigit: 4, probs: [0,0,0,0,0.5,0.5,0,0,0,0],
-        margin: 0.97, classPredicted: 'warm', classRangeMass: 1, classProbs: { cold: 0, warm: 1, hot: 0 } },
+      digit: { score: 50, topDigit: 4, probs: [0,0,0,0.5,0.5,0,0,0,0],
+        classPredicted: 'warm', classRangeMass: 1, classProbs: { cold: 0, warm: 1, hot: 0 } },
       abc: { pCold: 0, pWarm: 0, pHot: 1, classPredicted: 'hot', classRangeMass: 1 },
-      fusion: { agree: false, gap: 1, finalClass: 'warm', step: 'margin' }
+      fusion: { agree: false, gap: 1, finalClass: 'warm', step: 'softVote', fusedMass: 0.5 }
     }));
     rows.push({ id: '29', status: 'invalid', excerpt: '', textAnonymised: 'user : missing', error: 'No digit', biasStatus: 'invalid' });
     state.results = rows;
@@ -291,7 +303,7 @@ describe('detailed scoring results', () => {
   it('opens the selected transcript from the Results table even for a failed row', () => {
     const row: RowResult = {
       status: 'ok', id: '1', excerpt: 'Quote request', textAnonymised: scoredText, textOriginal: originalText,
-      digit: { margin: 0.3, classProbs: { cold: 0.2, warm: 0.5, hot: 0.3 }, score: 60, expectation: 5.4, topDigit: 5, probs: Array(10).fill(0.1), classPredicted: 'warm', classRangeMass: 0.5 },
+      digit: { classProbs: { cold: 0.2, warm: 0.5, hot: 0.3 }, score: 50, topDigit: 5, probs: [0.2,0,0,0,0.5,0,0,0,0.3], classPredicted: 'warm', classRangeMass: 0.5 },
       abc: { pCold: 0.1, pWarm: 0.8, pHot: 0.1, classPredicted: 'warm', classRangeMass: 0.8 },
       fusion: { agree: true, gap: 0, finalClass: 'warm', step: 'agreement' }
     };

@@ -1,5 +1,5 @@
+import { evaluateAblations } from './ablation';
 import { evaluateCascade, type Evaluation } from './evaluation';
-import { evaluateAblations, withMassRequirement } from './ablation';
 import { ARTICLE_CONFIG, type FinalEvaluation } from './finalEvaluation';
 import { fuseCascade } from './fusion';
 import type { RowResult, ClassName } from './types';
@@ -21,7 +21,7 @@ export function groupRuns(sets: readonly (readonly RowResult[])[]) {
       const dataset = run?.dataset || `Unnamed dataset · run ${index + 1}`;
       const provider = run?.provider ?? 'Unknown provider';
       const model = run?.model ?? 'Unknown model';
-      const key = JSON.stringify([dataset, provider, model, run?.fusionParams, run?.mu, run?.thresholds, run?.abcOrder]);
+      const key = JSON.stringify([dataset, provider, model, run?.fusionParams, run?.abcOrder, run?.digitPromptHash, run?.abcPromptHash, run?.scoringVersion, run?.top_logprobs]);
       const group: RunGroup = groups.get(key) ?? { dataset, provider, model, rows: [] };
       group.rows.push(row);
       groups.set(key, group);
@@ -71,23 +71,18 @@ export function equalPredictions(vectors: Record<string, Prediction[]>) {
 
 export function ablationReport(rows: readonly RowResult[], params: FinalEvaluation['metadata']) {
   const valid = rows.filter(r => r.status === 'ok' && r.abc && r.digit);
-  const saved = valid[0]?.run;
-  const config = saved?.fusionParams ?? params;
-  const mu = saved?.mu ?? params.mu;
-  const metrics = evaluateAblations(valid, config, mu);
+  const config = { w: params.w };
+  const metrics = evaluateAblations(rows, config);
   const variants: [string, Evaluation, (r: RowResult) => Prediction][] = [
-    ['Fixed cascade', evaluateCascade(valid, config), r => fuseCascade(r.digit, r.abc, config).finalClass],
+    ['Fixed cascade', evaluateCascade(rows, config), r => fuseCascade(r.digit, r.abc, config).finalClass],
     ['Method 1 alone', metrics.method1, r => r.digit!.classPredicted],
     ['Method 2 alone', metrics.method2, r => r.abc!.classPredicted],
-    ['Without soft voting', metrics.withoutSoftVoting, r => fuseCascade(r.digit, r.abc, config, { softVoting: false }).finalClass],
     ['Without review', metrics.withoutReview, r => fuseCascade(r.digit, r.abc, config, { review: false }).finalClass],
-    ['Mass requirement', metrics.massRequirement, r => withMassRequirement(r, config, mu).finalClass]
   ];
   const vectors = Object.fromEntries(variants.map(([name, , predict]) => [name, valid.map(predict)]));
   return {
-    notes: [...(config.tau !== params.tau || config.w !== params.w || mu !== params.mu
-      ? ['Ablations use the saved scoring settings listed in Evaluation methods and parameters.'] : []), ...equalPredictions(vectors)],
-    rows: variants.map(([variant, m]) => ({ variant, n: m.labeled, classified: m.classified, coverage: m.coverage,
+    notes: equalPredictions(vectors),
+    rows: variants.map(([variant, m]) => ({ variant, n: m.labeled, classified: m.classified, coverage: m.coverage, validCoverage: m.validCoverage,
       macroF1: m.macroF1, accuracy: m.accuracy, weightedKappa: m.weightedKappa }))
   };
 }

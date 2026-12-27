@@ -1,10 +1,10 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { DEFAULT_MU, evaluateAblations } from '../src/ablation';
+import { evaluateAblations } from '../src/ablation';
 import { evaluateCascade } from '../src/evaluation';
 import { DEFAULT_FUSION_PARAMS, FUSION_VALIDATED } from '../src/fusion';
 import { importResultsJson } from '../src/resultExport';
-import { selectMu, selectParams } from '../src/selection';
+import { selectParams } from '../src/selection';
 
 function main(args: string[]): void {
   const [mode, file] = args;
@@ -14,8 +14,7 @@ function main(args: string[]): void {
   const rows = importResultsJson(readFileSync(resolve(file), 'utf8').replace(/^\uFEFF/, ''));
   if (mode === 'validate') {
     const params = selectParams(rows);
-    const mu = selectMu(rows, params);
-    const config = { ...params, mu, validated: true };
+    const config = { ...params, validated: true };
     writeFileSync(resolve('src/fusionParams.json'), JSON.stringify(config, null, 2) + '\n');
     console.log(JSON.stringify({ config, validation: evaluateCascade(rows, params) }, null, 2));
     return;
@@ -23,9 +22,9 @@ function main(args: string[]): void {
   // Evaluation reads the frozen file even if the test predictions were exported earlier.
   const params = DEFAULT_FUSION_PARAMS;
   console.log(JSON.stringify({
-    params, mu: DEFAULT_MU, provisional: !FUSION_VALIDATED,
+    params, provisional: !FUSION_VALIDATED,
     cascade: evaluateCascade(rows, params),
-    ablations: evaluateAblations(rows, params, DEFAULT_MU)
+    ablations: evaluateAblations(rows, params)
   }, null, 2));
 }
 

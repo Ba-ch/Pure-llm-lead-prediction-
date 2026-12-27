@@ -1,46 +1,26 @@
-import type {
-  AbcResult, ClassName, DigitResult, Thresholds, TopLogprob
-} from './types';
+import { CLASSES, type AbcResult, type ClassName, type DigitResult, type TopLogprob } from './types';
+
+/** Array order for Method 1 probabilities in memory and JSON. */
+export const DIGITS = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
+const digitAlphabet = DIGITS.join('');
 
 /** Fixed digit ranges for Method 1 class range probability mass. */
 export const DIGIT_CLASS_RANGE: Record<ClassName, [number, number]> = {
-  cold: [0, 3],
+  cold: [1, 3],
   warm: [4, 6],
   hot: [7, 9]
 };
 
 export function digitToClassFixed(d: number): ClassName {
+  if (!Number.isInteger(d) || d < 1 || d > 9) throw new RangeError('Method 1 requires a digit from 1 to 9.');
   if (d <= DIGIT_CLASS_RANGE.cold[1]) return 'cold';
   if (d <= DIGIT_CLASS_RANGE.warm[1]) return 'warm';
   return 'hot';
 }
 
-/**
- * Threshold classification of the intent score S.
- * Cold when S < low, warm when low <= S <= high, hot when S > high.
- */
-export function classify(score: number, t: Thresholds): ClassName {
-  if (score < t.low) return 'cold';
-  if (score <= t.high) return 'warm';
-  return 'hot';
-}
-
-/** Normalized decision margin to the nearest threshold bounding the assigned class. */
-export function decisionMargin(score: number, t: Thresholds): number {
-  const { low, high } = t;
-  let margin: number;
-  switch (classify(score, t)) {
-    case 'cold':
-      margin = low > 0 ? (low - score) / low : 0;
-      break;
-    case 'warm':
-      margin = high > low ? Math.min(score - low, high - score) / ((high - low) / 2) : 0;
-      break;
-    case 'hot':
-      margin = high < 100 ? (score - high) / (100 - high) : 0;
-      break;
-  }
-  return Math.min(1, Math.max(0, margin));
+/** The largest class range probability mass wins. Ties follow the shared class order. */
+export function classify(classProbs: Readonly<Record<ClassName, number>>): ClassName {
+  return CLASSES.reduce((best, c) => classProbs[c] > classProbs[best] ? c : best);
 }
 
 export class InvalidConversationError extends Error {}
@@ -59,7 +39,7 @@ function renormalizedProbabilities(top: readonly TopLogprob[], alphabet: string)
     largest = Math.max(largest, candidate.logprob);
   }
   if (!retained.length) {
-    const missing = alphabet === 'ABC' ? 'no letter A/B/C' : 'no digit 0–9';
+    const missing = alphabet === 'ABC' ? 'no letter A/B/C' : 'no digit 1–9';
     throw new InvalidConversationError(`Conversation is invalid because top_logprobs returned ${missing} with a usable log probability.`);
   }
   const weights = new Array<number>(alphabet.length).fill(0);
@@ -70,30 +50,29 @@ function renormalizedProbabilities(top: readonly TopLogprob[], alphabet: string)
 
 /** Renormalized probability of each digit, combining repeated tokens. */
 export function extractDigitDistribution(top: readonly TopLogprob[]): number[] {
-  return renormalizedProbabilities(top, '0123456789');
+  return renormalizedProbabilities(top, digitAlphabet);
 }
 
-/** Method 1 intent score, threshold classification and class range probability mass. */
-export function scoreFromDigits(probs: readonly number[], t: Thresholds): DigitResult {
-  if (probs.length !== 10) throw new Error('Expected one renormalized probability for each digit from 0 to 9.');
-  let expectation = 0;
-  let topDigit = 0;
-  const classProbs = { cold: 0, warm: 0, hot: 0 };
-  for (let digit = 0; digit < 10; digit++) {
-    expectation += digit * probs[digit];
-    classProbs[digitToClassFixed(digit)] += probs[digit];
-    if (probs[digit] > probs[topDigit]) topDigit = digit;
+/** Sum all digits in each fixed range. The score is the winning range's percentage. */
+export function scoreFromDigits(probs: readonly number[]): DigitResult {
+  if (probs.length !== DIGITS.length || DIGITS.some((_, i) => !Number.isFinite(probs[i]) || probs[i] < 0 || probs[i] > 1) ||
+      Math.abs(probs.reduce((sum, p) => sum + p, 0) - 1) > 1e-6) {
+    throw new InvalidConversationError('Conversation is invalid because the nine probabilities for digits 1–9 must sum to one.');
   }
-  const score = 100 * expectation / 10;
-  const classPredicted = classify(score, t);
-  return {
-    score, expectation, topDigit, probs: probs.slice(), classPredicted,
-    margin: decisionMargin(score, t), classProbs, classRangeMass: classProbs[classPredicted]
-  };
+  let topIndex = 0;
+  const classProbs = { cold: 0, warm: 0, hot: 0 };
+  for (const [index, digit] of DIGITS.entries()) {
+    classProbs[digitToClassFixed(digit)] += probs[index];
+    if (probs[index] > probs[topIndex]) topIndex = index;
+  }
+  const topDigit = DIGITS[topIndex];
+  const classPredicted = classify(classProbs);
+  const classRangeMass = classProbs[classPredicted];
+  return { score: 100 * classRangeMass, topDigit, probs: probs.slice(), classPredicted, classProbs, classRangeMass };
 }
 
-export function scoreDigit(top: readonly TopLogprob[], t: Thresholds): DigitResult {
-  return scoreFromDigits(extractDigitDistribution(top), t);
+export function scoreDigit(top: readonly TopLogprob[]): DigitResult {
+  return scoreFromDigits(extractDigitDistribution(top));
 }
 
 /** Renormalized probability of each letter before mapping to classes. */
@@ -114,7 +93,12 @@ export function abcFromLogprobs(
   const { pA, pB, pC } = extractAbcDistribution(top, order);
   const pCold = order === 'abc' ? pA : pC;
   const pHot = order === 'abc' ? pC : pA;
-  const classRangeMass = Math.max(pA, pB, pC);
-  const classPredicted = pCold === classRangeMass ? 'cold' : pB === classRangeMass ? 'warm' : 'hot';
-  return { pCold, pWarm: pB, pHot, classPredicted, classRangeMass };
+  return abcFromProbabilities(pCold, pB, pHot);
+}
+
+/** Apply the same class order to freshly mapped letters and imported probabilities. */
+export function abcFromProbabilities(pCold: number, pWarm: number, pHot: number): AbcResult {
+  const classRangeMass = Math.max(pCold, pWarm, pHot);
+  const classPredicted = pCold === classRangeMass ? 'cold' : pWarm === classRangeMass ? 'warm' : 'hot';
+  return { pCold, pWarm, pHot, classPredicted, classRangeMass };
 }

@@ -1,3 +1,5 @@
+import { DIGITS, DIGIT_CLASS_RANGE } from './scoring';
+
 export interface FieldHelp {
   label: string;
   description: string;
@@ -11,9 +13,9 @@ function field(label: string, description: string, range = '', example = ''): Fi
 
 const classes = 'cold, warm, hot';
 const probability = '0–1';
-const digitClass = field('Threshold classification', 'The intent score determines the class. Scores at either threshold are warm.', classes, 'warm');
+const digitClass = field('Method 1 class', 'The class with the largest total probability wins. Exact ties follow cold, warm, hot order.', classes, 'warm');
 const letterClass = field('Method 2 class', 'The most probable letter determines the class using the selected order. By default A means cold, B means warm and C means hot.', classes, 'hot');
-const digitMass = field('Class range probability mass (Method 1)', 'Total renormalized probability of the digits in the predicted class, using 0–3 for cold, 4–6 for warm and 7–9 for hot. A high value means the digits support the threshold classification.', probability, '0.82');
+const digitMass = field('Class range probability mass (Method 1)', 'Total renormalized probability of the digits in the predicted class, using 1–3 for cold, 4–6 for warm and 7–9 for hot. The Method 1 score is this total expressed as a percentage.', probability, '0.82');
 const letterMass = field('Class range probability mass (Method 2)', 'Renormalized probability of the predicted letter. A high value means the model clearly favors one class.', probability, '0.74');
 
 export const FIELD_HELP: Record<string, FieldHelp> = {
@@ -32,7 +34,7 @@ export const FIELD_HELP: Record<string, FieldHelp> = {
   maxTokensParam: field('Token limit parameter', 'Choose the name your provider uses for its output limit.', 'max_tokens, max_completion_tokens'),
   concurrency: field('Parallel calls', 'How many conversations can be processed at once. Lower this if your provider rejects frequent requests.', '1–20', '3'),
   timeoutMs: field('Timeout per call', 'How long to wait for each model response before recording an error.', 'At least 1000 milliseconds', '30000'),
-  top_logprobs: field('Candidate tokens', 'Number of likely alternatives requested for the first generated token, a small piece of text. Requesting 20 makes it more likely that all ten digits appear.', '10–20, default 20', '20'),
+  top_logprobs: field('Candidate tokens', 'Number of likely alternatives requested for the first generated token, a small piece of text. Requesting 20 makes it more likely that all nine digits appear.', '10–20, default 20', '20'),
   logprobs: field('Token probabilities', 'The model must return the likelihood of each candidate for scoring.', 'Always enabled'),
   temperature: field('Temperature', 'Controls randomness in the model’s response. Fixed at zero to make repeated results more consistent.', '0', '0'),
   max_tokens: field('Maximum generated tokens', 'Only the first generated token is used for scoring. The output limit is fixed at one.', '1', '1'),
@@ -50,22 +52,25 @@ export const FIELD_HELP: Record<string, FieldHelp> = {
   synCold: field('Cold labels', 'Comma-separated names that your reviewers use for cold conversations.', '', 'cold, cold lead'),
   synWarm: field('Warm labels', 'Comma-separated names that your reviewers use for warm conversations.', '', 'warm, warm lead'),
   synHot: field('Hot labels', 'Comma-separated names that your reviewers use for hot conversations.', '', 'hot, hot lead'),
-  low: field('Lower threshold', 'Lower threshold on the 0–100 intent score. Below this value the conversation is classified as cold.', '0–100, default 33', '33'),
-  high: field('Upper threshold', 'Above this value the conversation is classified as hot. The interval from the lower threshold through the upper threshold is warm.', '0–100, default 66', '66'),
-  thresholds: field('Intent score thresholds', 'The two limits used for threshold classification.', '0–100', '33 and 66'),
   order: field('A/B/C order', 'With abc, A means cold, B means warm and C means hot. With cba, A and C swap meanings to test whether order influences the model.', 'abc, cba', 'abc'),
   rowsToScore: field('Rows to score', 'Score the first rows in file order, leaving the rest loaded. Leave blank for all loaded rows.', 'Whole number from 1 to the number of loaded rows, or blank', '50'),
   N: field('Position bias sample size (N)', 'Number of randomly selected conversations used to test whether option order affects the model. A larger sample gives a more reliable check and may require more calls.', '0 disables the check, up to the number of rows selected for scoring', '50'),
-  customSystem: field('Custom Method 1 prompt', 'Instructions for the digit rating. Leave empty to use the standard instructions.'),
+  customSystem: field('Custom Method 1 prompt', 'Instructions for rating intent with a single digit from 1 to 9. Leave empty to use the standard instructions.'),
   fusionValidated: field('Validation status', 'True when the settings were selected on validation data. False means the settings are provisional.', 'true or false'),
   fusionParams: field('Cascade parameters', 'The fixed settings used to combine both methods for this run.'),
-  tau: field('Margin cutoff (τ)', 'For neighboring predictions, Method 1 decides when its normalized decision margin reaches this cutoff. Below it the methods vote together.', probability, '0.2'),
   w: field('Method 1 weight (w)', 'The share of the combined vote given to Method 1. The rest comes from Method 2.', probability, '0.5'),
-  mu: field('Comparison cutoff (μ)', 'The comparison uses this minimum class range probability mass to accept a Method 1 decision based on margin. The main cascade ignores this cutoff.', '0.3–0.8'),
-  step: field('Decision step', 'Shows whether the methods agreed, contradicted each other, used the margin or combined their probabilities. Missing means a prediction was unavailable.', 'agreement, contradiction, margin, softVote, missing'),
+  step: field('Decision step', 'Shows whether the methods agreed, contradicted each other, or combined their probabilities by soft voting. Missing means a prediction was unavailable.', 'agreement, contradiction, softVote, missing'),
   fusedMass: field('Soft vote probability', 'The largest combined class probability. Only a soft vote produces this value.', probability, '0.65'),
-  variant: field('Comparison', 'Shows the fixed cascade alongside versions with one decision step changed or one method used alone.'),
-  coverage: field('Coverage', 'Share of successfully processed conversations assigned a class. Conversations sent to review stay in the total.', probability),
+  variant: field('Comparison', 'Compares the fixed cascade with each method alone and soft voting without manual review.'),
+  coverage: field('Global coverage', 'Share of all submitted conversations classified automatically. The total includes reviews, invalid conversations and errors.', probability),
+  validCoverage: field('Valid-case coverage', 'Share of successful conversations classified automatically. Reviews remain in the denominator.', probability),
+  submitted: field('Submitted', 'All conversations selected for scoring, including invalid rows and errors.'),
+  scoringVersion: field('Scoring version', 'Version of the digit scale and aggregation used for this run.'),
+  digitPromptHash: field('Method 1 prompt fingerprint', 'Identifies the exact instructions sent to Method 1 without storing their content.'),
+  abcPromptHash: field('Method 2 prompt fingerprint', 'Identifies the exact instructions and option order sent to Method 2.'),
+  digitModelVersion: field('Method 1 model identifier', 'Model name or version reported by the provider for Method 1, when available.'),
+  abcModelVersion: field('Method 2 model identifier', 'Model name or version reported by the provider for Method 2, when available.'),
+  biasSeed: field('Position bias seed', 'Starting number used to repeat the sample on the same ordered conversations.'),
   weightedKappa: field('Weighted kappa', 'Measures agreement with the human label after allowing for chance. Opposite classes count more heavily than neighboring classes.', '−1 to 1'),
   classified: field('Classified', 'Number of successfully processed conversations assigned a class without review.'),
   labeled: field('Labeled decisions', 'Classified conversations with a human label available for measuring accuracy, macro-F1 and weighted kappa.'),
@@ -75,8 +80,8 @@ export const FIELD_HELP: Record<string, FieldHelp> = {
   includeOriginal: field('Include original conversation', 'Include the full text before masking when available. It may contain personal details.'),
   importResults: field('Import JSON', 'Load a previously exported set of results without calling the model.'),
   resultSearch: field('Search results', 'Find a row by ID or by words in the conversation as scored. The search ignores capitalization.'),
-  minScore: field('Minimum intent score', 'Keep conversations with an intent score at or above this value.', '0–100 or blank'),
-  maxScore: field('Maximum intent score', 'Keep conversations with an intent score at or below this value.', '0–100 or blank'),
+  minScore: field('Minimum Method 1 score', 'Keep conversations with a Method 1 score at or above this value.', '0–100 or blank'),
+  maxScore: field('Maximum Method 1 score', 'Keep conversations with a Method 1 score at or below this value.', '0–100 or blank'),
   pageSize: field('Rows per page', 'Choose how many matching conversations to show on each page. CSV downloads include all matching pages.', '10, 25, 50, 100', '25'),
   results: field('Results', 'One record for each processed conversation, including invalid conversations and errors.'),
   dataDictionary: field('Data dictionary', 'A guide to the fields in the app and exported results.'),
@@ -89,24 +94,22 @@ export const FIELD_HELP: Record<string, FieldHelp> = {
   label2: field('Second human label', 'The second reviewer’s class for this conversation.', classes),
   status: field('Status', 'An invalid conversation has no usable digit, letter or candidate distribution. An error means the request or processing failed.', 'ok, invalid, error'),
   error: field('Processing message', 'Why the conversation was flagged invalid or could not be processed.'),
-  digit: field('Method 1', 'Uses the probabilities of digits from zero to nine to calculate an intent score.'),
+  digit: field('Method 1', 'Uses the probabilities of digits from one to nine to calculate a Method 1 score.'),
   abc: field('Method 2', 'Chooses the class corresponding to the most probable letter.'),
-  probs: field('Digit probabilities', 'Renormalized probability of each digit from 0 to 9 after excluding other tokens. The ten values add up to one.', probability),
-  expectation: field('Expected digit', 'Average digit weighted by its renormalized probability.', '0–9', '4.5'),
-  score: field('Intent score', 'The expected digit expressed on a scale from 0 to 100. A higher score indicates stronger interest.', '0–100', '67'),
-  topDigit: field('Most probable digit', 'The digit with the highest renormalized probability.', '0–9', '7'),
-  classPredicted: field('Predicted class', 'Method 1 uses threshold classification of the intent score. Method 2 uses the most probable letter.', classes),
+  probs: field('Digit probabilities', 'Renormalized probability for each digit in order from 1 to 9. Other tokens are excluded and the nine values add up to one.', probability),
+  score: field('Method 1 score', 'The highest of the three class probabilities, expressed as a percentage. A high score can belong to any class.', '0–100', '67'),
+  topDigit: field('Most probable digit', 'The single digit with the highest renormalized probability. Its class can differ from the range with the largest total.', '1–9', '7'),
+  classPredicted: field('Predicted class', 'Method 1 selects the digit range with the largest total probability. Method 2 uses the most probable letter.', classes),
   'digit.classPredicted': digitClass,
   'abc.classPredicted': letterClass,
-  margin: field('Normalized decision margin', 'Measures how far the intent score is from the closest class boundary. Near zero the class can easily change, while near one it is more stable.', probability, '0.029'),
   classRangeMass: field('Class range probability mass', 'Method 1 adds the renormalized probabilities in the predicted class’s digit range. Method 2 uses the renormalized probability of the predicted letter.', probability),
   'digit.classRangeMass': digitMass,
   'abc.classRangeMass': letterMass,
-  classProbs: field('Class probabilities (Method 1)', 'Each class receives the sum of the renormalized probabilities of its digits. The three values add up to one.', probability),
-  fusion: field('Fusion', 'Matching predictions keep their class and opposite predictions go to review. Neighboring predictions use the normalized decision margin or a weighted vote.'),
+  classProbs: field('Class probabilities (Method 1)', 'Add the probabilities for digits 1–3 for cold, 4–6 for warm and 7–9 for hot. The three totals add up to one and are used for soft voting.', probability),
+  fusion: field('Fusion', 'Matching predictions keep their class and opposite predictions go to review. Neighboring predictions always use a weighted vote.'),
   agree: field('Methods agree', 'True when both methods predict the same class.', 'true or false'),
   agreement: field('Methods agree', 'Whether both methods predict the same class. Check the decision step for missing predictions.', 'yes, no, blank'),
-  gap: field('Class gap', 'The distance between the two predictions. A gap of two also marks a missing prediction, so check the decision step.', '0 same, 1 adjacent, 2 opposite or missing', '1'),
+  gap: field('Class gap', 'The distance between the two predictions. A missing prediction leaves this value blank.', '0 same, 1 adjacent, 2 opposite', '1'),
   finalClass: field('Final class', 'The class after combining both methods, or review when someone needs to check the conversation.', 'cold, warm, hot, review'),
   positionBias: field('Position bias check', 'Compares Method 2 on the same conversations using both option orders. The second prediction is mapped back to the original classes.'),
   biasClass: field('Opposite order class', 'The class predicted when A and C swap meanings for a sampled conversation.', classes),
@@ -130,7 +133,7 @@ export const FIELD_HELP: Record<string, FieldHelp> = {
   confusionMatrix: field('Confusion matrix', 'Each cell counts conversations with the row’s human label and the column’s prediction. The percentage uses all labeled conversations.'),
   reliability: field('Reliability curves', 'Compare the estimated likelihood of hot with how often the human label was hot. The diagonal shows a perfect match.'),
   meanProbability: field('Mean probability', 'The average estimated likelihood of hot for a group of similar predictions.', probability),
-  histogram: field('Intent score distribution', 'Counts conversations in each ten-point interval of the intent score.'),
+  histogram: field('Method 1 score distribution', 'Counts conversations in each ten-point interval of the Method 1 score.'),
   classCounts: field('Class distribution', 'Counts conversations assigned to each class.'),
   system: field('System', 'The source of a prediction or label. The majority baseline always predicts the most frequent human class in the comparison.'),
   n: field('n', 'Number of conversations used for this result. Each comparison uses the same labeled decisions for both systems.'),
@@ -141,7 +144,7 @@ export const FIELD_HELP: Record<string, FieldHelp> = {
   minimum: field('Minimum', 'Lowest value observed across the settings tested.'),
   maximum: field('Maximum', 'Highest value observed across the settings tested.'),
   spread: field('Range', 'Difference between the largest and smallest values.'),
-  reference: field('Fixed setting', 'Value at the reference margin cutoff and vote weight.'),
+  reference: field('Fixed setting', 'Value at the reference vote weight.'),
   location: field('Position', 'Whether the reference value is inside the observed range or at either edge.'),
   metric: field('Measure', 'The measure being estimated or compared. All kappa values use quadratic weights.'),
   point: field('Estimate', 'The observed value on the original sample. For paired differences a positive value favors the final class.'),
@@ -163,7 +166,6 @@ export const FIELD_HELP: Record<string, FieldHelp> = {
   changed: field('Changed', 'Final decisions that differ from the fixed reference, including unlabeled conversations.'),
   missingVotes: field('Unavailable votes', 'Number of decisions that cannot be replayed or compared without the original class probabilities.'),
   scope: field('Group', 'All labeled conversations or just those where the two methods disagree by one class.'),
-  bin: field('Margin bin', 'Low is below the margin cutoff. High includes the cutoff and all larger margins.'),
   excluded: field('Excluded', 'Rows without successful results for both methods.'),
   labeledCount: field('Labeled', 'Successful conversations with a human label, including those sent to review.'),
   compared: field('Compared', 'Labeled conversations with a final class, used for paired comparisons.'),
@@ -180,25 +182,26 @@ export const FIELD_HELP: Record<string, FieldHelp> = {
   example: field('Example', 'One possible value for this field.')
 };
 
-for (const name of ['cold', 'warm', 'hot']) {
+for (const [name, bounds] of Object.entries(DIGIT_CLASS_RANGE)) {
+  const digits = bounds.join('–');
   const suffix = name[0].toUpperCase() + name.slice(1);
-  FIELD_HELP[name] = field(`${suffix} (Method 1)`, `Total renormalized probability of the digits in the ${name} range.`, probability);
+  FIELD_HELP[name] = field(`${suffix} (Method 1)`, `Sum of the renormalized probabilities of digits ${digits} in the ${name} range.`, probability);
   FIELD_HELP[`p${suffix}`] = field(`${suffix} (Method 2)`, `Renormalized probability of ${name} from the letters A, B and C. The three class probabilities add up to one.`, probability);
   FIELD_HELP[`p_${name}`] = FIELD_HELP[`p${suffix}`];
   FIELD_HELP[`class_prob_${name}`] = FIELD_HELP[name];
 }
-for (const key of ['tau', 'w', 'mu', 'n', 'seed', 'resamples', 'excluded', 'labeledCount', 'compared', 'reviews', 'majority', 'intervalLevel']) {
+for (const key of ['w', 'n', 'seed', 'resamples', 'submitted', 'excluded', 'labeledCount', 'compared', 'reviews', 'majority', 'intervalLevel']) {
   FIELD_HELP['report_' + key] = FIELD_HELP[key];
 }
-for (let digit = 0; digit < 10; digit++) {
-  FIELD_HELP[`p_digit_${digit}`] = field(`Digit ${digit}`, `Renormalized probability of digit ${digit} among all digit candidates.`, probability);
+for (const digit of DIGITS) {
+  FIELD_HELP[`p_digit_${digit}`] = field(`Digit ${digit}`, `Renormalized probability of digit ${digit} among digits 1–9.`, probability);
 }
 
 const aliases: Record<string, string> = {
-  topLogprobs: 'top_logprobs', abcOrder: 'order', abc_order: 'order', threshold_low: 'low',
-  threshold_high: 'high', label_2: 'label2', final_class: 'finalClass',
+  topLogprobs: 'top_logprobs', abcOrder: 'order', abc_order: 'order',
+  label_2: 'label2', final_class: 'finalClass',
   conversation_as_scored: 'textAnonymised', conversation_original: 'textOriginal',
-  digit_expectation: 'expectation', top_digit: 'topDigit', class_digit: 'digit.classPredicted',
+  top_digit: 'topDigit', class_digit: 'digit.classPredicted',
   class_abc: 'abc.classPredicted', class_range_mass_digit: 'digit.classRangeMass',
   class_range_mass_abc: 'abc.classRangeMass'
 };

@@ -11,7 +11,7 @@ export function renderErrors(host: HTMLElement): void {
       <div class="panel" id="e-filters">
         <div class="row">
           <label class="shrink" style="display:flex;align-items:center;gap:6px;margin:0;">
-            <input id="e-src" type="radio" name="src" value="digit" checked /> Method 1 (0-9)
+            <input id="e-src" type="radio" name="src" value="digit" checked /> Method 1 (1-9)
           </label>
           <label class="shrink" style="display:flex;align-items:center;gap:6px;margin:0;">
             <input id="e-src-abc" type="radio" name="src" value="abc" /> Method 2 (A/B/C)
@@ -37,7 +37,7 @@ export function renderErrors(host: HTMLElement): void {
 }
 
 function renderBody(src: 'digit' | 'abc' | 'final'): string {
-  const rows = state.results.filter(r => r.label && r.status === 'ok');
+  const rows = state.results.filter(r => r.label && r.status === 'ok' && (src !== 'final' || (r.fusion && r.fusion.finalClass !== 'review')));
   const bad = rows.filter(r => {
     const pred = src === 'digit' ? r.digit?.classPredicted
                : src === 'abc' ? r.abc?.classPredicted

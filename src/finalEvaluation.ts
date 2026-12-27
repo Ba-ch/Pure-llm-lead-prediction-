@@ -4,11 +4,13 @@ import { accuracy, auc, brier, confusionMatrix, ece, kappaQuadratic, macroF1, ra
 import { positionBias } from './positionBias';
 import { CLASSES, CLASS_INDEX, type ClassName, type RowResult, type DigitResult, type AbcResult } from './types';
 
-// Independent of the optional validation CLI and of saved run settings.
-export const ARTICLE_CONFIG = Object.freeze({ tau: 0.2, w: 0.5, mu: 0.5, seed: 42, resamples: 1000 });
+import { PROTOCOL } from './protocol';
+
+// Replay each run at the same configured weight for paired scientific comparisons.
+export const ARTICLE_CONFIG = Object.freeze({ w: PROTOCOL.w, seed: PROTOCOL.seed, resamples: PROTOCOL.resamples });
 export type FinalEvaluationConfig = Partial<typeof ARTICLE_CONFIG>;
 type Code = 0 | 1 | 2;
-type Step = 'agreement' | 'margin' | 'softVote' | 'review';
+type Step = 'agreement' | 'softVote' | 'review';
 type Id = string | number;
 export interface EvaluationConversation {
   id: Id;
@@ -18,11 +20,10 @@ export interface EvaluationConversation {
   final: Code | 'review';
   step: Step;
   gap: number;
-  margin: number;
   // Optional evidence for replay and supporting analyses.
   digit?: DigitResult;
   abc?: AbcResult;
-  score?: number;
+  m1Hot?: number;
   pHot?: number;
   human2?: Code | null;
   biasClass?: Code | null;
@@ -47,10 +48,11 @@ function asCase(row: RowResult | EvaluationConversation): Case[] {
     const { digit, abc } = row;
     if (row.status !== 'ok' || !digit || !abc) return [];
     const result = fuseCascade(digit, abc, ARTICLE_CONFIG);
+    if (result.gap === null) return [];
     return [{
       id: row.id, human: row.label, human2: row.label2, digit, abc,
       m1: digit.classPredicted, m2: abc.classPredicted, final: result.finalClass,
-      gap: result.gap, margin: digit.margin, score: digit.score, pHot: abc.pHot,
+      gap: result.gap, m1Hot: digit.classProbs.hot, pHot: abc.pHot,
       step: result.step === 'contradiction' || result.step === 'missing' ? 'review' : result.step,
       biasSampled: !!row.biasStatus, biasClass: row.biasStatus === 'ok' ? row.biasClass : undefined
     }];
@@ -58,16 +60,19 @@ function asCase(row: RowResult | EvaluationConversation): Case[] {
   const { human, human2, m1, m2, final, biasClass, digit, abc } = row;
   if (![m1, m2, final === 'review' ? 0 : final, human ?? 0, human2 ?? 0, biasClass ?? 0]
       .every(code => Number.isInteger(code) && CLASSES[code]) ||
-      row.gap !== Math.abs(m1 - m2) || !(row.margin >= 0 && row.margin <= 1) ||
-      (row.step === 'review') !== (final === 'review') ||
-      (digit && (digit.classPredicted !== CLASSES[m1] || digit.margin !== row.margin)) ||
+      row.gap !== Math.abs(m1 - m2) ||
+      row.step !== (row.gap === 0 ? 'agreement' : row.gap === 1 ? 'softVote' : 'review') ||
+      (row.gap === 2) !== (final === 'review') ||
+      (row.gap === 0 && final !== m1) ||
+      (digit && abc && fuseCascade(digit, abc, ARTICLE_CONFIG).finalClass !== (final === 'review' ? final : CLASSES[final])) ||
+      (digit && digit.classPredicted !== CLASSES[m1]) ||
       (abc && abc.classPredicted !== CLASSES[m2])) {
-    throw new Error(`Inconsistent classes, gap, margin or review status in row ${row.id}.`);
+    throw new Error(`Inconsistent classes, gap or review status in row ${row.id}.`);
   }
   return [{
     ...row, human: human == null ? undefined : CLASSES[human], human2: human2 == null ? undefined : CLASSES[human2],
     m1: CLASSES[m1], m2: CLASSES[m2], final: final === 'review' ? final : CLASSES[final],
-    score: digit?.score ?? row.score, pHot: abc?.pHot ?? row.pHot,
+    m1Hot: digit?.classProbs.hot ?? row.m1Hot, pHot: abc?.pHot ?? row.pHot,
     biasSampled: biasClass != null, biasClass: biasClass == null ? undefined : CLASSES[biasClass]
   }];
 }
@@ -180,39 +185,32 @@ function hits(rows: Labeled[], system: 'm1' | 'final') {
 
 function behavior(rows: Case[], compared: Compared[]) {
   const gaps = [0, 1, 2].map(gap => ({ gap, count: rows.filter(r => r.gap === gap).length }));
-  const steps = (['agreement', 'margin', 'softVote', 'review'] as const).map(step =>
+  const steps = (['agreement', 'softVote', 'review'] as const).map(step =>
     ({ step, count: rows.filter(r => r.step === step).length }));
   return {
     agreementRate: ratio(gaps[0].count, rows.length), gaps, steps,
-    byStep: steps.slice(0, 3).map(({ step }) => ({ step, ...hits(compared.filter(r => r.step === step), 'final') })),
+    byStep: steps.filter(s => s.step !== 'review').map(({ step }) => ({ step, ...hits(compared.filter(r => r.step === step), 'final') })),
     byGap: [0, 1].map(gap => ({ gap, ...hits(compared.filter(r => r.gap === gap), 'final') }))
   };
 }
 
-function marginReliability(rows: Labeled[]) {
-  return ['All', 'Gap 1'].flatMap(scope => ['Low', 'High'].map(bin => {
-    const selected = rows.filter(r => (scope === 'All' || r.gap === 1) &&
-      (bin === 'Low' ? r.margin < ARTICLE_CONFIG.tau : r.margin >= ARTICLE_CONFIG.tau));
-    return { scope, bin, ...hits(selected, 'm1') };
-  }));
-}
-
-// Compact inputs can replay deterministic branches and an already observed vote at its original weight.
-function replay(row: Case, tau: number, w: number) {
-  if (row.digit && row.abc) return fuseCascade(row.digit, row.abc, { tau, w }).finalClass;
+// A compact record can replay a stored soft vote only at its original weight.
+function replay(row: Case, w: number) {
+  if (row.digit && row.abc) return fuseCascade(row.digit, row.abc, { w }).finalClass;
   if (row.gap === 2) return 'review';
-  if (row.gap === 0 || row.margin >= tau) return row.m1;
+  if (row.gap === 0) return row.m1;
   return row.step === 'softVote' && w === ARTICLE_CONFIG.w ? row.final : null;
 }
 
-function sensitivity(rows: Case[]) {
-  const reference = rows.map(row => replay(row, ARTICLE_CONFIG.tau, ARTICLE_CONFIG.w));
+function sensitivity(rows: Case[], submitted: number) {
+  const reference = rows.map(row => replay(row, ARTICLE_CONFIG.w));
   const labeled = rows.filter(r => r.human && r.gap !== 2).length;
-  return [0.10, 0.15, 0.20, 0.25, 0.30].flatMap(tau => [0.3, 0.4, 0.5, 0.6, 0.7].map(w => {
+  const weights = new Set<number>([...PROTOCOL.sensitivityWeights, ARTICLE_CONFIG.w]);
+  return [...weights].sort((a, b) => a - b).map(w => {
     const truth: ClassName[] = [], pred: ClassName[] = [];
     let changed = 0, classified = 0, missingVotes = 0;
     rows.forEach((row, i) => {
-      const result = replay(row, tau, w);
+      const result = replay(row, w);
       if (result === 'review') return;
       classified++;
       if (result === null || reference[i] === null) missingVotes++;
@@ -224,10 +222,10 @@ function sensitivity(rows: Case[]) {
     });
     // Never report quality on an arbitrary subset with missing votes.
     const estimates = pred.length === labeled ? quality(truth, pred) : quality([], []);
-    return { tau, w, mu: ARTICLE_CONFIG.mu, n: labeled, missingVotes,
+    return { w, n: labeled, missingVotes,
       ...estimates,
-      coverage: ratio(classified, rows.length), changed: missingVotes ? null : changed };
-  }));
+      coverage: ratio(classified, submitted), validCoverage: ratio(classified, rows.length), changed: missingVotes ? null : changed };
+  });
 }
 
 function supporting(rows: Case[], labeled: Labeled[], inputs: readonly (RowResult | EvaluationConversation)[]) {
@@ -237,7 +235,7 @@ function supporting(rows: Case[], labeled: Labeled[], inputs: readonly (RowResul
   const raters = labeled.filter(r => r.human2);
   const pairedOrders = rows.filter(r => r.biasClass);
   const orders = inputs.every((r): r is RowResult => 'status' in r) ? positionBias(inputs) : null;
-  const binary = labeled.filter(r => Number.isFinite(r.score) && Number.isFinite(r.pHot));
+  const binary = labeled.filter(r => r.final !== 'review' && Number.isFinite(r.m1Hot) && Number.isFinite(r.pHot));
   const hot = binary.map(r => r.human === 'hot' ? 1 : 0);
   function hotMetrics(scores: number[]) {
     return { n: hot.length, auc: finite(auc(scores, hot)), brier: finite(brier(scores, hot)), ece: finite(ece(scores, hot, 10)) };
@@ -248,7 +246,8 @@ function supporting(rows: Case[], labeled: Labeled[], inputs: readonly (RowResul
       agreementRate: orders.agreementRate, weightedKappa: orders.kappaQuadratic } :
       { sampleCount: rows.filter(r => r.biasSampled).length,
         ...agreement(pairedOrders.map(r => r.m2), pairedOrders.map(r => r.biasClass!)) },
-    hot: { m1: hotMetrics(binary.map(r => r.score! / 100)), m2: hotMetrics(binary.map(r => r.pHot!)) }
+    hotSupport: hot.filter(Boolean).length,
+    hot: { m1: hotMetrics(binary.map(r => r.m1Hot!)), m2: hotMetrics(binary.map(r => r.pHot!)) }
   };
 }
 
@@ -265,12 +264,13 @@ export function computeFinalEvaluation(inputs: readonly (RowResult | EvaluationC
   const m1 = compared.map(r => r.m1), m2 = compared.map(r => r.m2), final = compared.map(r => r.final);
   const support = counts(truth);
   const majority = truth.length ? CLASSES.reduce((a, b) => support[b] > support[a] ? b : a) : null;
-  const full = rows.length ? 1 : null;
-  const coverage = ratio(classified.length, rows.length);
+  const full = ratio(rows.length, inputs.length);
+  const coverage = ratio(classified.length, inputs.length);
+  const validCoverage = ratio(classified.length, rows.length);
   const matrices = { m1: matrix(truth, m1), m2: matrix(truth, m2), final: matrix(truth, final) };
   const overall = {
     m1: performance(truth, m1, full, audit), m2: performance(truth, m2, full, audit),
-    final: performance(truth, final, coverage, audit),
+    final: { ...performance(truth, final, coverage, audit), validCoverage },
     majority: performance(truth, majority ? truth.map(() => majority) : [], majority ? full : null, audit)
   };
   // Retain the existing standalone denominators for reporting historical figures.
@@ -278,15 +278,15 @@ export function computeFinalEvaluation(inputs: readonly (RowResult | EvaluationC
   const standalone = (method: 'm1' | 'm2') => allTruth.length === truth.length ? overall[method] :
     performance(allTruth, labeled.map(r => r[method]), full, audit);
   return {
-    metadata: { ...ARTICLE_CONFIG, n: rows.length, excluded: inputs.length - rows.length, labeledCount: labeled.length,
-      compared: compared.length, reviews: rows.length - classified.length, majority, intervalLevel: 0.95 },
+    metadata: { ...ARTICLE_CONFIG, submitted: inputs.length, n: rows.length, excluded: inputs.length - rows.length, labeledCount: labeled.length,
+      compared: compared.length, reviews: rows.length - classified.length, majority, intervalLevel: 1 - PROTOCOL.alpha },
     distributions: { human: counts(allTruth), m1: counts(rows.map(r => r.m1)), m2: counts(rows.map(r => r.m2)),
       final: counts(classified.map(r => r.final)) },
     overall, standalone: { m1: standalone('m1'), m2: standalone('m2'), final: overall.final },
     matrices, perClass: perClass(matrices.final.raw), distance: distance(compared),
     paired: { m1: paired(truth, final, m1, audit), m2: paired(truth, final, m2, audit) },
     cascade: behavior(rows, compared), changes: { m1: changes(compared, 'm1'), m2: changes(compared, 'm2') },
-    sensitivity: sensitivity(rows), marginReliability: marginReliability(labeled),
+    sensitivity: sensitivity(rows, inputs.length),
     supporting: supporting(rows, labeled, inputs)
   };
 }

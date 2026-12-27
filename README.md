@@ -1,18 +1,22 @@
-<<<<<<< HEAD
 # Scoring d'intention commerciale par logprobs
 
 Application web 100 % statique qui évalue l'intention d'achat d'un prospect dans
 une conversation `bot:` / `user:`. Deux méthodes sont comparées :
 
-1. **Méthode 1 (référence)** : une note **0-9** demandée en un seul token,
-   convertie en score 0-100 par l'espérance sur `top_logprobs`.
+1. **Méthode 1 (référence)** : une note **1-9** demandée en un seul token,
+   avec une probabilité par classe obtenue en additionnant les probabilités des chiffres de chaque plage. La classe ayant le total le plus élevé est retenue et son pourcentage donne le score.
 2. **Méthode 2 (contrôle)** : une classe **A/B/C** avec `argmax` et probabilité
    renormalisée de la lettre retenue.
 
 La cascade fixe conserve les accords et envoie les prédictions opposées en révision.
-Pour deux classes voisines, elle utilise la méthode 1 si sa marge atteint le seuil τ.
-Sinon, elle combine les probabilités des deux méthodes avec le poids w.
-Les paramètres de `src/fusionParams.json` sont provisoires jusqu’à la validation.
+Pour deux classes voisines, elle combine toujours les probabilités des deux méthodes avec le poids w.
+Les deux méthodes s’exécutent indépendamment. Une prédiction manquante entraîne une révision sans écart calculé. Les lignes vides ou mal structurées restent dans les résultats avec le statut `invalid`, sans appel au modèle.
+
+La **couverture globale** divise le nombre de décisions automatiques par toutes les conversations soumises, y compris les erreurs et les révisions. La **couverture sur cas valides** utilise uniquement les conversations traitées avec succès par les deux méthodes. Les comparaisons appariées utilisent les décisions automatiques disposant d’une annotation humaine.
+
+Le protocole de `src/protocol.ts` lit le poids dans `src/fusionParams.json` (0,5 par défaut). Le rapport, les ablations et les comparaisons entre fournisseurs utilisent le même poids. Le test de biais et le bootstrap utilisent une graine de 42. Les empreintes des prompts et les identifiants de modèle communiqués par le fournisseur figurent dans les exports détaillés.
+
+### Validation facultative du poids
 
 Utilisez deux exports JSON annotés et distincts. La première commande enregistre les paramètres
 sur le jeu de validation. La seconde évalue le jeu de test sans modifier ces paramètres.
@@ -71,8 +75,7 @@ Activez GitHub Pages dans *Settings → Pages → Source : GitHub Actions*.
   **plafond de dépense**, ou pointez l'« URL de base » vers un **proxy
   personnel** qui garde la vraie clé côté serveur.
 - Les conversations sont envoyées **directement** depuis le navigateur vers
-  le fournisseur configuré. **Anonymisez les données avant envoi** (onglet
-  Données : e-mails, téléphones, regex personnalisées).
+  le fournisseur configuré. Le masquage local des e-mails, téléphones et noms probables est actif par défaut. La détection des noms est approximative. Vérifiez l’aperçu et complétez les règles pour vos données avant tout envoi.
 
 ## Pré-requis fournisseur
 
@@ -89,14 +92,14 @@ message clair en cas d'échec (CORS, clé invalide, logprobs non supportés).
 ```
 src/
   prompts/
-    v1.txt          # prompt système méthode 1 (0-9) — à utiliser tel quel
+    v1.txt          # prompt système méthode 1 (1-9) — à utiliser tel quel
     abc.txt         # prompt système méthode 2 (A/B/C) — à utiliser tel quel
   llm.ts            # client chat/completions isolé (mockable)
-  scoring.ts        # extraction chiffres + espérance + classes
+  scoring.ts        # extraction des chiffres et sommes par classe
   metrics.ts        # AUC, Brier, ECE, macro-F1, kappa, confusion
   bootstrap.ts      # IC 95 % et comparaisons appariées
   parse.ts          # parseConversation, étiquettes
-  anonymize.ts      # masquage e-mails, téléphones, regex
+  anonymize.ts      # masquage e-mails, téléphones, noms probables, regex
   cache.ts          # IndexedDB, clé SHA-256
   queue.ts          # concurrence limitée + annulation
   storage.ts        # session/localStorage pour paramètres
@@ -111,10 +114,8 @@ puis ré-importé pour ré-évaluer hors ligne.
 
 ## Notes méthodologiques
 
-- Les **seuils UI (33 / 66)** s'appliquent au score 0-100 ; la **masse de probabilité de la classe** de la
-  méthode 1 somme les probabilités des chiffres dans les plages fixes **0-3,
-  4-6, 7-9**. Les deux peuvent s'écarter si l'utilisateur modifie les seuils.
-- Les seuils ne sont jamais **optimisés sur les données** (33 / 66 en référence).
+- La méthode 1 additionne les probabilités des chiffres **1–3** (cold), **4–6** (warm) et **7–9** (hot). Si les totaux sont 35 %, 45 % et 20 %, elle prédit **warm** avec un score de **45**, même si le chiffre le plus probable est 2.
+- L’import JSON recalcule la méthode 1 et la fusion à partir des probabilités enregistrées.
 - Avec un petit échantillon, les intervalles sont larges : l'évaluation est
   **exploratoire**. N'ajustez pas les prompts puis ne réévaluez pas sur les
   mêmes données.
@@ -127,6 +128,3 @@ npm run dev
 npm test
 npm run build
 ```
-=======
-# Pure-llm-lead-prediction-
->>>>>>> 425c4970896fa231a1c430eb75a59af648790ae4

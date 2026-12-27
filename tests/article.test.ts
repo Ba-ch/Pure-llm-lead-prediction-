@@ -12,6 +12,7 @@ import { RARE_CLASS_N, SMALL_SAMPLE_N } from '../src/articleConfig';
 import { renderResults } from '../src/ui/results';
 import { state } from '../src/ui/state';
 import { CLASSES, type ClassName, type RowResult } from '../src/types';
+import { auc, brier, ece } from '../src/metrics';
 import { scoreFromDigits } from '../src/scoring';
 import { printPng } from '../src/ui/figureExport';
 
@@ -20,10 +21,10 @@ const original = { ...state };
 afterEach(() => { Object.assign(state, original); vi.restoreAllMocks(); });
 
 function example(id: number, human: ClassName | undefined, m1: ClassName, m2 = m1): RowResult {
-  const probs = Array<number>(10).fill(0);
-  probs[{ cold: 1, warm: 5, hot: 8 }[m1]] = 1;
-  return { ...saved[0], id: String(id), label: human,
-    digit: scoreFromDigits(probs, saved[0].run!.thresholds),
+  const probs = Array<number>(9).fill(0);
+  probs[{ cold: 1, warm: 5, hot: 8 }[m1] - 1] = 1;
+  return { ...saved[1], id: String(id), label: human,
+    digit: scoreFromDigits(probs),
     abc: { pCold: Number(m2 === 'cold'), pWarm: Number(m2 === 'warm'), pHot: Number(m2 === 'hot'),
       classRangeMass: 1, classPredicted: m2 } };
 }
@@ -96,7 +97,7 @@ describe('Article scenarios', () => {
     const { result, find, host } = scenario([...full(6), example(7, 'cold', 'cold', 'hot')]);
     expect(result.overall.final.coverage).toBe(6 / 7);
     expect(find('standalone')).toBeTruthy();
-    expect(find('overall')?.textContent).toContain('Coverage');
+    expect(find('overall')?.textContent).toContain('Global coverage');
     expect(host.textContent).toContain('coverage denominator');
     expect(find('steps')?.textContent).toContain('review');
   });
@@ -133,8 +134,8 @@ describe('Article scenarios', () => {
     expect(equalPredictions({ left: ['cold','warm'], right: ['warm','cold'] })).toEqual([]);
     const mixed = [example(1, 'hot','hot','cold'), example(2,'warm','cold','warm')];
     const near = (id: number, probs: number[], m2: ClassName) =>
-      ({ ...example(id, 'warm', 'warm', m2), digit: scoreFromDigits(probs, { low: 33, high: 66 }) });
-    mixed.push(near(3, [0,0,0,1,0,0,0,0,0,0], 'cold'), near(4, [0.5,0,0,0,0,0,0,0,0,0.5], 'hot'));
+      ({ ...example(id, 'warm', 'warm', m2), digit: scoreFromDigits(probs) });
+    mixed.push(near(3, [0.6,0,0,0.4,0,0,0,0,0], 'warm'));
     expect(scenario(mixed).find('ablations')!.textContent).not.toContain('same predictions');
   });
   it('8. majority note appears only for strictly higher accuracy', () => {
@@ -164,9 +165,45 @@ describe('Article scenarios', () => {
   });
 });
 
-it('reproduces every stored pre-rework statistic and interval and identifies the former bootstrap mean', () => {
+it('preserves independent Method 2 results and intervals on the same 32 synthetic conversations', () => {
+  // Supply a valid synthetic digit for the four zero-only cases so the historical cohort stays fixed.
+  const cohort = saved.map(row => row.digit ? row : {
+    ...row, status: 'ok' as const, error: undefined, digit: scoreFromDigits([1,0,0,0,0,0,0,0,0])
+  });
+  const { result } = scenario(cohort);
+  expect(result.standalone.m2).toEqual(before.standalone.m2);
+  expect(result.distributions.human).toEqual(before.distributions.human);
+  expect(result.distributions.m2).toEqual(before.distributions.m2);
+  function binaryMetrics(rows: RowResult[]) {
+    const labeled = rows.filter(r => r.label);
+    const values = labeled.map(r => r.abc!.pHot);
+    const truth = labeled.map(r => r.label === 'hot' ? 1 : 0);
+    return { n: truth.length, auc: auc(values, truth), brier: brier(values, truth), ece: ece(values, truth) };
+  }
+  expect(binaryMetrics(cohort)).toEqual(before.supporting.hot.m2);
+  const automatic = cohort.filter(r => !(
+    (r.digit!.classPredicted === 'cold' && r.abc!.classPredicted === 'hot') ||
+    (r.digit!.classPredicted === 'hot' && r.abc!.classPredicted === 'cold')
+  ));
+  expect(result.supporting.hot.m2).toEqual(binaryMetrics(automatic));
+});
+
+it('excludes zero-only rows and replays the remaining saved digits using range sums', () => {
   const { result, checks, tables, context } = scenario(saved);
-  expect(result).toEqual(before);
+  expect(result.metadata).toMatchObject({ submitted: 32, n: 28, excluded: 4 });
+  expect(result.overall.final).toMatchObject({ coverage: 28 / 32, validCoverage: 1 });
+  expect(tables.find(t => t.id === 'coverage')?.rows[0]).toMatchObject({ submitted: 32, coverage: 0.875 });
+  expect(tables.find(t => t.id === 'ablations')?.rows[0].coverage).toBe(0.875);
+  for (const row of saved) {
+    if (row.status === 'invalid') continue;
+    const p = row.digit!.probs;
+    const sums = [p[0]+p[1]+p[2], p[3]+p[4]+p[5], p[6]+p[7]+p[8]];
+    const winner = Math.max(...sums);
+    expect(row.digit!.classPredicted).toBe(CLASSES[sums.indexOf(winner)]);
+    expect(row.digit!.score).toBeCloseTo(100 * winner);
+    if (row.fusion!.gap === 1) expect(row.fusion!.step).toBe('softVote');
+  }
+  expect(result.cascade.steps.map(row => row.step)).toEqual(['agreement', 'softVote', 'review']);
   expect(checks.footnotes.some(note => note.includes('bootstrap mean'))).toBe(true);
   vi.spyOn(console,'warn').mockImplementation(() => {});
   tables.find(t => t.id === 'overall')!.rows[0].macroF1 = 'mismatched estimate';

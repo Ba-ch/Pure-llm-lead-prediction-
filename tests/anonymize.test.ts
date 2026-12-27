@@ -2,6 +2,12 @@ import { describe, it, expect } from 'vitest';
 import { anonymise, validateCustomPatterns } from '../src/anonymize';
 
 describe('anonymise', () => {
+  it('masks introduced names and likely full names while keeping ordinary intent text', () => {
+    expect(anonymise('Je suis Alice et je veux un devis')).toBe('Je suis [NAME] et je veux un devis');
+    expect(anonymise('Je suis intéressé par votre offre')).toBe('Je suis intéressé par votre offre');
+    expect(anonymise('My name is Alice Martin.')).toBe('My name is [NAME].');
+    expect(anonymise('ALICE MARTIN')).toBe('[NAME]');
+  });
   it('masks emails', () => {
     expect(anonymise('contact: foo.bar@example.com merci')).toContain('[EMAIL]');
   });

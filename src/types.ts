@@ -28,16 +28,14 @@ export interface LogprobsPayload {
   chosen_token?: string;
 }
 
-/** Method 1 (0-9 digit) result. */
+/** Method 1 (1–9 digit) result. */
 export interface DigitResult {
-  score: number;              // intent score, 0–100
-  expectation: number;        // 0..9
+  score: number;              // Method 1 probability as a percentage, 0–100
   topDigit: number;           // most probable digit
-  probs: number[];            // length 10, renormalized probability for each digit
+  probs: number[];            // nine renormalized probabilities in digit order, probs[0] is digit 1
   classPredicted: ClassName;
-  margin: number;             // normalized decision margin
   classProbs: Record<ClassName, number>;
-  classRangeMass: number;     // class range probability mass for the threshold classification
+  classRangeMass: number;     // class range probability mass of all digits in the predicted class
 }
 
 /** Method 2 (A/B/C) result. */
@@ -49,13 +47,13 @@ export interface AbcResult {
   classRangeMass: number;     // renormalized probability of the predicted letter
 }
 
-export interface FusionParams { tau: number; w: number }
-export type FusionStep = 'agreement' | 'contradiction' | 'margin' | 'softVote' | 'missing';
-export interface FusionOptions { softVoting?: boolean; review?: boolean }
+export interface FusionParams { w: number }
+export type FusionStep = 'agreement' | 'contradiction' | 'softVote' | 'missing';
+export interface FusionOptions { review?: boolean }
 
 export interface FusionResult {
   agree: boolean;
-  gap: 0 | 1 | 2;
+  gap: 0 | 1 | 2 | null;
   finalClass: ClassName | 'review';
   step: FusionStep;
   fusedMass?: number;
@@ -65,10 +63,11 @@ export interface ScoringRunDetails {
   dataset?: string;
   model: string;
   provider: LlmProvider;
-  thresholds: Thresholds;
   fusionParams: FusionParams;
-  fusionRule?: string; // Legacy input only.
-  mu?: number; // Comparison only.
+  scoringVersion?: string;
+  digitPromptHash?: string;
+  abcPromptHash?: string;
+  biasSeed?: number;
   fusionValidated?: boolean;
   abcOrder: 'abc' | 'cba';
   rowsToScore?: number; // Earlier exports did not record the requested row count.
@@ -83,6 +82,8 @@ export type ResultStatus = 'ok' | 'invalid' | 'error';
 
 export interface RowResult {
   status: ResultStatus;
+  digitModelVersion?: string;
+  abcModelVersion?: string;
   biasClass?: ClassName;
   biasStatus?: ResultStatus;
   biasError?: string;
@@ -99,12 +100,6 @@ export interface RowResult {
   error?: string;
 }
 
-export interface Thresholds { low: number; high: number; }    // defaults 33, 66
-
-export interface PromptVersion {
-  id: string;        // cache-key version e.g. "v1", "abc", "v1-custom-<hash>"
-  system: string;    // full system prompt
-}
 
 export interface CacheKeyParts {
   text: string;

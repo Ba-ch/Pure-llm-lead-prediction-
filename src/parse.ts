@@ -11,15 +11,15 @@ import { CLASSES } from './types';
  */
 export function parseConversation(text: string): Turn[] {
   if (!text) return [];
-  const normalised = text.replace(/\r\n/g, '\n');
+  const normalised = text.replace(/\r\n?/g, '\n');
 
-  // Match "bot" or "user" at line start, followed by a colon variant (":" or "：").
-  // Allow surrounding spaces and the French non-breaking space.
-  const markerRe = /(^|\n)[ \t\u00A0]*(bot|user|agent|assistant|prospect|client)[ \t\u00A0]*[:：][ \t\u00A0]*/gi;
+  // Inline markers are meaningful only after a speaker has started the dialogue.
+  const markerRe = /(^|\n|[ \t\u00A0])[ \t\u00A0]*(bot|user|agent|assistant|prospect|client)[ \t\u00A0]*[:：]/gi;
 
   const matches: { role: 'bot' | 'user'; start: number; end: number }[] = [];
   let m: RegExpExecArray | null;
   while ((m = markerRe.exec(normalised)) !== null) {
+    if (m[1] && m[1] !== '\n' && (!matches.length || !/^(bot|user)$/i.test(m[2]))) continue;
     const raw = m[2].toLowerCase();
     const role: 'bot' | 'user' = (raw === 'user' || raw === 'prospect' || raw === 'client')
       ? 'user'
@@ -44,6 +44,22 @@ export function parseConversation(text: string): Turn[] {
     turns.push({ role: cur.role, content });
   }
   return turns;
+}
+
+/** Preserve structured turns without reinterpreting role-like text inside a message. */
+export function conversationTurns(cell: unknown): Turn[] {
+  if (cell == null) return [];
+  if (typeof cell === 'string' || typeof cell === 'number') return parseConversation(String(cell));
+  if (!Array.isArray(cell)) throw new Error('Expected conversation text or a list of messages.');
+  return cell.map((message: unknown, index) => {
+    if (message && typeof message === 'object' && 'role' in message && 'content' in message &&
+        typeof message.role === 'string' && typeof message.content === 'string') {
+      const role = message.role.trim().toLowerCase();
+      if (['bot', 'agent', 'assistant'].includes(role)) return { role: 'bot', content: message.content };
+      if (['user', 'client', 'prospect'].includes(role)) return { role: 'user', content: message.content };
+    }
+    throw new Error('Invalid role or content in message ' + (index + 1) + '.');
+  });
 }
 
 /** Serialise turns back to the canonical bot:/user: form expected by the LLM. */

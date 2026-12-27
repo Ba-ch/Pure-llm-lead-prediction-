@@ -343,7 +343,7 @@ export function renderSettings(host: HTMLElement): void {
     showStatus('', 'Requesting candidate log probabilities for one scoring token…');
     try {
       const result = await chatCompletion(readSettings(), [
-        { role: 'system', content: 'Reply with exactly one digit and no other text.' },
+        { role: 'system', content: 'Reply with exactly one digit from 1 to 9 and no other text.' },
         { role: 'user', content: 'What is 2 plus 3?' }
       ], { retries: 0 });
       if (started !== revision) return;

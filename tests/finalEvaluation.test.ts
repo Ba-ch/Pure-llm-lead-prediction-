@@ -15,12 +15,12 @@ import { evaluationGraphs, matrixFigure } from '../src/ui/evaluationFigures';
 import * as csv from '../src/csv';
 
 const cases: EvaluationConversation[] = [
-  { id: 'a', human: 0, m1: 1, m2: 0, final: 0, gap: 1, step: 'softVote', margin: 0.1 },
-  { id: 'b', human: 0, m1: 0, m2: 1, final: 1, gap: 1, step: 'softVote', margin: 0.1 },
-  { id: 'c', human: 1, m1: 1, m2: 1, final: 1, gap: 0, step: 'agreement', margin: 0.2 },
-  { id: 'd', human: 2, m1: 1, m2: 0, final: 0, gap: 1, step: 'softVote', margin: 0.1 },
-  { id: 'e', human: 2, m1: 2, m2: 0, final: 'review', gap: 2, step: 'review', margin: 0.8 },
-  { id: 'f', human: null, m1: 1, m2: 2, final: 1, gap: 1, step: 'margin', margin: 0.2 }
+  { id: 'a', human: 0, m1: 1, m2: 0, final: 0, gap: 1, step: 'softVote' },
+  { id: 'b', human: 0, m1: 0, m2: 1, final: 1, gap: 1, step: 'softVote' },
+  { id: 'c', human: 1, m1: 1, m2: 1, final: 1, gap: 0, step: 'agreement' },
+  { id: 'd', human: 2, m1: 1, m2: 0, final: 0, gap: 1, step: 'softVote' },
+  { id: 'e', human: 2, m1: 2, m2: 0, final: 'review', gap: 2, step: 'review' },
+  { id: 'f', human: null, m1: 1, m2: 2, final: 1, gap: 1, step: 'softVote' }
 ];
 const result = computeFinalEvaluation(cases, ARTICLE_CONFIG);
 
@@ -82,17 +82,16 @@ describe('Final class evaluation', () => {
     expect(computeFinalEvaluation([cases[0]]).paired.m1.accuracy.excludesZero).toBe(true);
   });
 
-  it('separates descriptive decision counts from labeled accuracy and handles equality with tau', () => {
+  it('separates descriptive decision counts from labeled accuracy and handles all neighboring votes', () => {
     expect(result.cascade.agreementRate).toBe(1 / 6);
     expect(result.cascade.gaps.map(x => x.count)).toEqual([1, 4, 1]);
-    expect(result.cascade.steps.map(x => x.count)).toEqual([1, 1, 3, 1]);
-    expect(result.cascade.byStep.map(x => x.accuracy)).toEqual([1, null, 1 / 3]);
+    expect(result.cascade.steps.map(x => x.count)).toEqual([1, 4, 1]);
+    expect(result.cascade.byStep.map(x => x.accuracy)).toEqual([1, 1 / 3]);
     expect(result.cascade.byGap.map(x => x.correct)).toEqual([1, 1]);
-    expect(result.marginReliability.map(x => [x.n, x.correct])).toEqual([[3, 1], [2, 2], [3, 1], [0, 0]]);
-    expect(result.sensitivity.find(x => x.tau === 0.2 && x.w === 0.3)).toMatchObject({
-      changed: null, missingVotes: 3, accuracy: null, coverage: 5 / 6
+    expect(result.sensitivity.find(x => x.w === 0.3)).toMatchObject({
+      changed: null, missingVotes: 4, accuracy: null, coverage: 5 / 6
     });
-    expect(result.sensitivity.find(x => x.tau === 0.2 && x.w === 0.5)).toMatchObject({ changed: 0, accuracy: 0.5 });
+    expect(result.sensitivity.find(x => x.w === 0.5)).toMatchObject({ changed: 0, accuracy: 0.5 });
   });
 
   it('leaves undefined statistics empty with no labeled decisions or no variation', () => {
@@ -109,45 +108,46 @@ describe('Final class evaluation', () => {
 
 const base: RowResult = {
   id: 'x', status: 'ok', excerpt: '', textAnonymised: '', label: 'cold', label2: 'cold',
-  // E = 2.53 gives cold, margin ≈ 0.148. Only τ = 0.10 bypasses the soft vote.
-  digit: scoreFromDigits([0, 0, 0.47, 0.53, 0, 0, 0, 0, 0, 0], { low: 33, high: 66 }),
+  digit: scoreFromDigits([0, 0.47, 0.53, 0, 0, 0, 0, 0, 0]),
   abc: { pCold: 0.1, pWarm: 0.9, pHot: 0, classPredicted: 'warm', classRangeMass: 0.9 },
   biasStatus: 'ok', biasClass: 'warm'
 };
 const rows: RowResult[] = [
   base, { ...base, id: 'y', label: 'hot', label2: 'hot', biasClass: 'hot',
-    digit: scoreFromDigits([0, 0, 0, 0, 0, 0, 0, 0, 0, 1], { low: 33, high: 66 }),
+    digit: scoreFromDigits([0, 0, 0, 0, 0, 0, 0, 0, 1]),
     abc: { pCold: 0, pWarm: 0, pHot: 1, classPredicted: 'hot', classRangeMass: 1 } },
   { id: 'z', excerpt: '', textAnonymised: '', status: 'invalid' }
 ];
 
-it('replays all 25 settings without mutation and preserves existing point estimates', () => {
+it('replays all five weights without mutation and preserves existing point estimates', () => {
   const before = JSON.stringify(rows);
   const r = computeFinalEvaluation(rows);
-  expect(r.metadata).toMatchObject({ n: 2, excluded: 1, tau: 0.2, w: 0.5, mu: 0.5, resamples: 1000, seed: 42 });
-  expect(r.sensitivity).toHaveLength(25);
+  expect(r.metadata).toMatchObject({ n: 2, excluded: 1, w: 0.5, resamples: 1000, seed: 42 });
+  expect(r.sensitivity).toHaveLength(5);
   for (const cell of r.sensitivity) {
     const existing = evaluateCascade(rows, cell);
     expect(cell).toMatchObject({ accuracy: existing.accuracy, macroF1: existing.macroF1, weightedKappa: existing.weightedKappa,
-      coverage: existing.coverage, changed: cell.tau > 0.1 && cell.w < 0.5 ? 1 : 0, missingVotes: 0 });
+      coverage: existing.coverage, changed: cell.w < 0.5 ? 1 : 0, missingVotes: 0 });
   }
   expect(r.standalone.m1.macroF1.point).toBe(evaluateAblations(rows).method1.macroF1);
   expect(r.standalone.m2.accuracy.point).toBe(evaluateAblations(rows).method2.accuracy);
   expect(r.supporting.interAnnotator).toEqual({ n: 2, agreementRate: 1, weightedKappa: 1 });
   expect(r.supporting.positionBias).toMatchObject({ n: 2, sampleCount: 2, agreementRate: 1 });
   expect(r.supporting.hot.m1.auc).toBe(1);
+  // Both winning scores are 100, but only the second distribution assigns any probability to hot.
+  expect(r.supporting.hot.m1.brier).toBe(0);
   // Keep the existing ECE convention, which caps the last bin just below 1.
   expect(r.supporting.hot.m2).toEqual({ n: 2, auc: 1, brier: 0, ece: ece([0, 1], [0, 1]) });
   expect(JSON.stringify(rows)).toBe(before);
 });
 
 it('keeps fixed report settings independent of stored settings and preserves zero-valued compact labels', () => {
-  const r = computeFinalEvaluation([{ ...cases[0], human2: 0, biasClass: 0, score: 34, pHot: 0 }]);
+  const r = computeFinalEvaluation([{ ...cases[0], human2: 0, biasClass: 0, m1Hot: 0.34, pHot: 0 }]);
   expect(r.supporting.interAnnotator.agreementRate).toBe(1);
   expect(r.supporting.positionBias.agreementRate).toBe(1);
   expect(r.supporting.hot.m1.brier).toBeCloseTo(0.34 ** 2);
   expect(r.supporting.hot.m2.brier).toBe(0);
-  expect(() => computeFinalEvaluation([], JSON.parse('{"tau":0.3}'))).toThrow(/Fixed evaluation/);
+  expect(() => computeFinalEvaluation([], JSON.parse('{"w":0.3}'))).toThrow(/Fixed evaluation/);
 });
 
 it('exports documented tables with protocol information, both matrix views and escaped IDs', () => {

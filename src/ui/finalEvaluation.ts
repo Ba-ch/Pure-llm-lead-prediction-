@@ -83,7 +83,7 @@ export function mountFinalEvaluation(host: HTMLElement, rows: readonly RowResult
   const { warnings, footnotes } = checkReport(result, tables, context);
   const title = element('div', '', 'article-title');
   title.append(element('h2', 'Main results'));
-  if (m.n) {
+  if (tables.length) {
     for (const format of ['md','tex'] as const) {
       title.append(button(format === 'md' ? 'Download all tables · Markdown' : 'LaTeX · booktabs', () =>
         downloadBlob(fileName(group, m.n, 'tables', format), manuscript(result, tables, group, format, toggle.getAttribute('aria-pressed') === 'true' ? 'normalized' : 'raw'),
@@ -92,7 +92,7 @@ export function mountFinalEvaluation(host: HTMLElement, rows: readonly RowResult
   }
   const identity = element('p', [group.dataset, group.provider, group.model].join(' · '), 'article-identity');
   const totals = element('div', '', 'article-totals');
-  const counts = { Successful: m.n, Labeled: m.labeledCount, Classified: m.n - m.reviews, Excluded: m.excluded,
+  const counts = { Submitted: m.submitted, Successful: m.n, Labeled: m.labeledCount, Classified: m.n - m.reviews, Excluded: m.excluded,
     ...m.reviews ? { 'Sent to review': m.reviews } : {} };
   for (const [label, count] of Object.entries(counts)) {
     const item = element('div');
@@ -102,9 +102,13 @@ export function mountFinalEvaluation(host: HTMLElement, rows: readonly RowResult
   host.append(identity, totals, title);
   if (rows.some(r => r.run?.fusionValidated === false)) host.append(element('small', 'Provisional settings', 'article-badge'));
   for (const warning of warnings) host.append(element('p', warning, 'status warn'));
+  if (m.submitted) {
+    const percentage = (value: number | null) => value === null ? '—' : (100 * value).toFixed(1) + '%';
+    const valid = m.n ? `${percentage(result.overall.final.validCoverage)} (${m.n - m.reviews}/${m.n})` : 'Unavailable';
+    host.append(element('p', `Global coverage ${percentage(result.overall.final.coverage)} (${m.n - m.reviews}/${m.submitted}) · Valid-case coverage ${valid}`));
+  }
   if (!m.n) {
     host.append(element('p', 'No successful conversations with both method results.'));
-    return;
   }
   const notes = reportNotes(result, group);
   if (m.compared && m.compared < SMALL_SAMPLE_N) host.append(element('div', notes.shift()!, 'status warn'));
@@ -168,8 +172,8 @@ export function mountFinalEvaluation(host: HTMLElement, rows: readonly RowResult
     }
     target.append(section);
   }
-  support.append(figureCard(supplemental.score, group, m.n));
-  host.append(support);
+  if (m.n) support.append(figureCard(supplemental.score, group, m.n));
+  if (support.childElementCount > 1) host.append(support);
   if (providers.childElementCount > 1) host.append(providers);
   host.append(methods);
 }

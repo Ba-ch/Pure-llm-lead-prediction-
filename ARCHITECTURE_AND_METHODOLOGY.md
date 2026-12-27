@@ -11,7 +11,7 @@
 3. [Methodology](#methodology)
 4. [Detailed Mathematical Formulations](#detailed-mathematical-formulations)
 5. [Class range probability mass](#class-range-probability-mass)
-6. [Threshold Mechanism](#threshold-mechanism)
+6. [Range classification](#range-classification)
 7. [Fixed fusion cascade](#fixed-fusion-cascade)
 8. [Evaluation Framework](#evaluation-framework)
 9. [Implementation Details](#implementation-details)
@@ -24,7 +24,7 @@
 Both methods use the first generated token’s candidate log probabilities to estimate commercial intent in conversations between a user and a bot.
 
 **Key innovations:**
-- **Method 1 (0-9 Ordinal Scale)**: Extracts expected value from digit logits via top-k log-probabilities, converting probabilistic intent to a continuous 0-100 score
+- **Method 1** aggregates digit probabilities by class and reports the winning total as a percentage.
 - **Method 2 (Discrete A/B/C)**: Direct classification using argmax over letter probabilities, providing discrete decision boundaries
 - **Class range probability mass** describes support for each method’s prediction.
 - **Fixed fusion cascade** resolves agreement, review and neighboring decisions.
@@ -83,7 +83,7 @@ src/
 ├── cache.ts                 # IndexedDB caching with SHA-256 keys
 ├── queue.ts                 # Concurrency-limited task queue
 ├── parse.ts                 # Conversation parsing & label normalization
-├── anonymize.ts             # PII anonymization (emails, phones, regex)
+├── anonymize.ts             # Local masking (emails, phones, likely names, regex)
 ├── storage.ts               # Settings persistence (session/localStorage)
 └── csv.ts                   # CSV export utility
 
@@ -157,14 +157,9 @@ User Input (CSV/XLSX/JSONL)
 
 We employ a **heterogeneous ensemble** combining two complementary scoring paradigms:
 
-#### Method 1: Ordinal Scale via Expected Value (0-9)
+#### Method 1 · Digit ranges
 
-The model is prompted to output a single digit $d \in \{0, 1, \ldots, 9\}$ representing intent on a 10-point scale. We extract the conditional log-probability distribution $p(d | C)$ from the top-k logits and derive a continuous score via expected value.
-
-**Advantages**:
-- Implicit ordinal ranking: Lower digits → cold, higher digits → hot
-- Fine-grained: 10 decision boundaries rather than 3
-- Expected value is calibrated to intent magnitude
+The model emits a single digit. We renormalize the candidate probabilities over digits 1–9, then sum by class. The class with the greatest probability mass wins.
 
 #### Method 2: Discrete Classification via Letter Choice (A/B/C)
 
@@ -230,30 +225,15 @@ $$\log p_7 = \log p_7^{\text{base}} + \log\left(1 + e^{\log p_7^{\text{alt}} - \
 Renormalize probabilities over the set of extracted digits:
 $$\tilde{p}_d = \frac{e^{\log p_d}}{\sum_{d' \in D} e^{\log p_{d'}}}$$
 
-This ensures $\sum_{d=0}^{9} \tilde{p}_d = 1$ (or $\sum_{d \in D} \tilde{p}_d = 1$ if not all digits are present).
+This ensures $\sum_{d=1}^{9} \tilde{p}_d = 1$ (or $\sum_{d \in D} \tilde{p}_d = 1$ if not all digits are present).
 
-#### Step 3: Expected Value Computation
+#### Step 3 · Class probabilities
 
-Compute the expected digit value:
-$$E[D] = \sum_{d=0}^{9} d \cdot \tilde{p}_d$$
+Sum the renormalized probabilities for 1–3, 4–6 and 7–9 respectively. Missing digits contribute zero. If all digits are missing the conversation is invalid.
 
-#### Step 4: Score Conversion (0-100)
+#### Step 4 · Score
 
-Convert to continuous score in range [0, 100]:
-$$\text{score} = \frac{E[D]}{9} \times 100$$
-
-**Rationale**: Digit 9 → 100, digit 0 → 0, digit 4.5 → 50 (neutral).
-
-**Example**:
-- If $\tilde{p} = [0.05, 0.05, 0.1, 0.15, 0.2, 0.2, 0.15, 0.05, 0.03, 0.02]$ (for digits 0-9)
-- The expected digit is 4.17. The intent score is about 46.33, classified as warm.
-
-#### Step 5: Class Assignment via Thresholds
-
-Given threshold parameters $t_{\text{low}}, t_{\text{high}}$:
-$$\text{class} = \begin{cases} \text{cold} & \text{if } \text{score} < t_{\text{low}} \\ \text{warm} & \text{if } t_{\text{low}} \leq \text{score} \leq t_{\text{high}} \\ \text{hot} & \text{if } \text{score} > t_{\text{high}} \end{cases}$$
-
-Default thresholds: $t_{\text{low}} = 33, t_{\text{high}} = 66$ (divides 0-100 into thirds).
+Multiply the largest range total by 100. A distribution of 35% cold, 45% warm and 20% hot gives a score of 45 and class warm.
 
 ### 3.3 Method 2: Letter-Based Classification
 
@@ -286,7 +266,7 @@ Set N to draw a random sample of conversations without replacement. A value of z
 
 ### 4.1 Method 1
 
-The `classProbs` values are sums of the renormalized probabilities for digits 0–3 (cold), 4–6 (warm) and 7–9 (hot). They sum to one. Threshold classification picks the class whose value becomes `classRangeMass`. Changing thresholds can change the selected value while the three sums remain fixed.
+The `classProbs` values are sums of the renormalized probabilities for digits 1–3 (cold), 4–6 (warm) and 7–9 (hot). They sum to one. The largest sum is stored as `classRangeMass`.
 
 ### 4.2 Method 2
 
@@ -294,26 +274,9 @@ The renormalized probability of the most probable letter becomes `classRangeMass
 
 ---
 
-## Threshold Mechanism
+## Range classification
 
-### 5.1 Threshold classification
-
-The default lower and upper thresholds are 33 and 66. An intent score below the lower threshold is cold, a score above the upper threshold is hot, and the closed interval between them is warm. The same comparison applies to fresh and cached results.
-
-### 5.2 Normalized decision margin
-
-The normalized decision margin divides the distance from the intent score to the closest threshold bounding its class by the maximum distance possible within that class. This maximum is the interval width for cold and hot, or half its width for warm. The value is clamped to the range from zero to one. A zero-width warm interval has margin zero.
-
-With the default thresholds, 67 is hot but only one point above the upper threshold. Its margin is 1/34, about 0.029. At 49.5 the margin is one.
-
-### 5.3 Threshold Selection Strategy
-
-We recommend:
-- **Default (33/66)**: Equal-width, interpretable, no data-driven bias
-- **Domain-specific**: If you know cold/warm/hot prevalence in target domain, adjust proportionally
-- **Avoid**: Do NOT optimize thresholds on the same test set (leads to overfitting)
-
----
+Method 1 compares all three class probability totals. Equal maxima follow cold, warm, hot order. The single most probable digit remains available in the details for inspection. Imports and cached runs replay the same scoring rule.
 
 ## Fixed fusion cascade
 
@@ -323,23 +286,20 @@ The distance between the two predictions uses the shared class order cold, warm,
 
 | Condition | Step | Decision |
 |---|---|---|
-| A method is unavailable | `missing` | Keep the available prediction or request review. The gap sentinel is 2. |
+| A method is unavailable | `missing` | Request review and leave the gap null. Only complete pairs have a measured gap. |
 | Gap 0 | `agreement` | Keep the shared class. |
 | Gap 2 | `contradiction` | Send the conversation to review. |
-| Gap 1 and margin at least τ | `margin` | Keep Method 1. |
-| Gap 1 and margin below τ | `softVote` | Choose the largest weighted class probability. |
+| Gap 1 | `softVote` | Choose the largest weighted class probability. |
 
 For each class, the soft vote combines `w × digit.classProbs[c]` and `(1 − w) × P2(c)`. Method 2 probabilities are already mapped back to the shared class order. A tie within 1e-12 favors the Method 1 prediction when it is among the maxima. Otherwise the first maximum in the shared class order wins. Only this step records the maximum as `fusedMass`.
 
-At weight 1, the vote uses only the fixed digit-range totals. Their largest class can differ from the threshold classification. For example, digit 3 alone gives warm at the default thresholds and assigns all digit probability to cold.
+At weight 1, the soft vote follows Method 1.
 
 ### 6.2 Selection and evaluation
 
-`selectParams` searches 11 margin cutoffs from 0 through 0.5 in increments of 0.05 and 11 weights from 0 through 1 in increments of 0.1. It maximizes validation macro-F1 on classified, labeled, successful rows. Ties favor higher coverage, then weights closer to 0.5, then the first point in ascending grid order.
+`selectParams` searches 11 weights from 0 through 1 in increments of 0.1. It maximizes validation macro-F1 on classified, labeled, successful rows. Ties favor higher coverage, then weights closer to 0.5, then the first point in ascending grid order.
 
-With these parameters frozen, `selectMu` checks 0.3 through 0.8 in increments of 0.1 on validation data. This extra comparison falls back to the soft vote when the margin would choose Method 1 but its class range probability mass is below μ. The production cascade ignores class range probability mass.
-
-Test evaluation uses the saved configuration. Coverage divides classified rows by all successful rows. Accuracy, macro-F1 and quadratic weighted kappa exclude review and require the first human label. Agreement and gap counts use complete method pairs. Standalone comparisons have no cascade steps. The no-soft-vote comparison routes all neighboring pairs to Method 1. The no-review comparison sends opposite predictions to the soft vote.
+The report and its ablations use the same configured weight. Global coverage divides automatic decisions by all submitted rows. Valid-case coverage uses successful pairs as the denominator. Accuracy, macro-F1 and quadratic weighted kappa exclude review and require the first human label. Agreement and gap counts use complete method pairs. Standalone comparisons have no cascade steps. The no-review comparison sends opposite predictions to the soft vote.
 
 ---
 
@@ -357,7 +317,7 @@ Treat hot = 1, cold/warm = 0:
 $$y_i^{\text{binary}} = \begin{cases} 1 & \text{if } y_i = \text{hot} \\ 0 & \text{otherwise} \end{cases}$$
 
 Corresponding prediction:
-$$\hat{y}_i^{\text{binary}} = \text{score}_i / 100 \quad \text{(continuous)} \quad \text{or} \quad \hat{y}_i^{\text{binary}} = [\text{class}_i = \text{hot}] \quad \text{(discrete)}$$
+Method 1 uses the sum of the probabilities for digits 7–9. Method 2 uses its hot probability.
 
 **Metrics**:
 
@@ -373,7 +333,7 @@ $$\text{AUC} = \frac{U - \frac{1}{2} n_0 n_1 / \max(\text{ties})}{n_0 n_1}$$
 **Brier Score (Probabilistic Accuracy)**:
 $$\text{Brier} = \frac{1}{n} \sum_{i=1}^{n} (\hat{p}_i - y_i^{\text{binary}})^2$$
 
-where $\hat{p}_i = \text{score}_i / 100$ is the predicted probability of hot.
+Here the probability is the method’s hot probability.
 
 Lower is better; 0 = perfect, 1 = worst.
 
@@ -513,7 +473,7 @@ where $\|$ is string concatenation.
 ```sql
 CREATE TABLE calls (
   key TEXT PRIMARY KEY,
-  digitResult JSON,  -- { score, probs[0..9], classPredicted, classProbs, classRangeMass, margin }
+  digitResult JSON,  -- { score, probs[0..8] for digits 1..9, classPredicted, classProbs, classRangeMass }
   abcResult JSON,    -- { pCold, pWarm, pHot, classPredicted, classRangeMass }
   timestamp INTEGER  -- for cache expiry (optional)
 );
@@ -561,7 +521,7 @@ $$\text{delay} = \min(300, 100 \cdot 2^{\text{retries}}) + \text{jitter}(\pm 10\
 
 | Module | Tests | Coverage |
 |--------|-------|----------|
-| `scoring.ts` | 26 | Digit extraction, expected value, classify, ABC argmax |
+| `scoring.ts` | 26 | Digit extraction, class range sums, classify, ABC argmax |
 | `fusion.ts` and evaluation | 11 | Cascade, selection, ablations, replay and metrics |
 | `metrics.ts` | 14 | AUC, Brier, ECE, F1, kappa, confusion matrix |
 | `bootstrap.ts` | 4 | Reproducibility, convergence, paired diffs |
@@ -609,18 +569,16 @@ user: That sounds reasonable. How do I get started?
 **Method 1 output**:
 ```json
 {
-  "score": 77.77777777777777,
-  "expectation": 7,
+  "score": 75,
   "topDigit": 8,
   "probs": [0, 0, 0, 0, 0.25, 0, 0, 0, 0.75, 0],
   "classPredicted": "hot",
   "classProbs": { "cold": 0, "warm": 0.25, "hot": 0.75 },
-  "margin": 0.34640522875816976,
   "classRangeMass": 0.75
 }
 ```
 
-The intent score is above 66. The class range probability mass for hot is 0.75.
+The largest sum is 75% for hot. The class range probability mass for hot is 0.75.
 
 **Method 2 output**:
 ```json
@@ -649,12 +607,12 @@ The intent score is above 66. The class range probability mass for hot is 0.75.
 
 ## Conclusion
 
-This architecture provides a **principled, transparent, and scientifically grounded** approach to intent scoring using language model logits. By combining two complementary methods (ordinal expected value + discrete classification), measuring class range probability mass, and employing bootstrap-based statistical inference, we achieve:
+This architecture provides a **principled, transparent, and scientifically grounded** approach to intent scoring using language model logits. By combining two complementary methods (digit ranges and letter classification), measuring class range probability mass, and employing bootstrap-based statistical inference, we achieve:
 
 1. **Interpretability**: Every score is traceable to model logits and can be audited
 2. **Calibration**: Bootstrap intervals account for sampling uncertainty
 3. **Flexibility**: Saved predictions support offline evaluation with frozen cascade settings
-4. **Privacy**: All data anonymized before API transmission
+4. **Privacy**: Local masking before API transmission. Check the preview because name detection can miss names or mask ordinary words.
 5. **Reproducibility**: Deterministic seeding, test coverage, and validation checks
 
 The framework is suitable for production deployment in customer intent assessment, A/B testing of prompt variations, and research into how language models encode commercial intent.

@@ -1,8 +1,7 @@
 import { DEFAULT_FUSION_PARAMS, fuseCascade, isFusionParams } from './fusion';
-import { DEFAULT_MU, isMu } from './ablation';
 import { dataDictionary } from './fieldHelp';
 import { positionBias } from './positionBias';
-import { scoreFromDigits } from './scoring';
+import { abcFromProbabilities, DIGITS, scoreFromDigits } from './scoring';
 import { downloadBlob, toCsv } from './csv';
 import { CLASSES, type RowResult } from './types';
 
@@ -25,7 +24,7 @@ export function exportResultsCsv(results: readonly RowResult[], options?: { incl
       excerpt: spreadsheetText(r.excerpt),
       score: detailed ? digit?.score : digit?.score?.toFixed(2),
       status: r.status,
-      margin: digit?.margin,
+      top_digit: digit?.topDigit,
       class_prob_cold: digit?.classProbs.cold,
       class_prob_warm: digit?.classProbs.warm,
       class_prob_hot: digit?.classProbs.hot,
@@ -41,9 +40,7 @@ export function exportResultsCsv(results: readonly RowResult[], options?: { incl
       final_class: fusion?.finalClass,
       step: fusion?.step,
       fusedMass: fusion?.fusedMass,
-      tau: run?.fusionParams.tau,
       w: run?.fusionParams.w,
-      mu: run?.mu,
       fusionValidated: run?.fusionValidated,
       label: r.label,
       label_2: r.label2,
@@ -57,16 +54,18 @@ export function exportResultsCsv(results: readonly RowResult[], options?: { incl
     };
     if (!detailed) return summary;
 
-    const digitProbabilities = Object.fromEntries(Array.from({ length: 10 }, (_, index) => [
-      `p_digit_${index}`, digit?.probs?.[index]
+    const digitProbabilities = Object.fromEntries(DIGITS.map((value, index) => [
+      `p_digit_${value}`, digit?.probs?.[index]
     ]));
     return {
       ...summary,
-      digit_expectation: digit?.expectation,
-      top_digit: digit?.topDigit,
       ...digitProbabilities,
-      threshold_low: run?.thresholds?.low,
-      threshold_high: run?.thresholds?.high,
+      scoringVersion: spreadsheetText(run?.scoringVersion),
+      digitPromptHash: spreadsheetText(run?.digitPromptHash),
+      abcPromptHash: spreadsheetText(run?.abcPromptHash),
+      biasSeed: run?.biasSeed,
+      digitModelVersion: spreadsheetText(r.digitModelVersion),
+      abcModelVersion: spreadsheetText(r.abcModelVersion),
       abc_order: run?.abcOrder,
       top_logprobs: run?.top_logprobs,
       logprobs: run?.logprobs,
@@ -109,48 +108,59 @@ export function importResultsJson(text: string, sourceName?: string): RowResult[
     if (!statuses.includes(status) || (biasStatus !== undefined && !statuses.includes(biasStatus)) ||
         (status === 'ok' && (!digit || !abc || row.error)) ||
         [label, label2, biasClass].some(value => value != null && !CLASSES.includes(value)) ||
-        [row.textAnonymised, row.textOriginal, row.excerpt, row.error, row.biasError].some(value =>
+        [row.textAnonymised, row.textOriginal, row.excerpt, row.error, row.biasError, row.digitModelVersion, row.abcModelVersion,
+          run?.scoringVersion, run?.digitPromptHash, run?.abcPromptHash].some(value =>
           value != null && typeof value !== 'string')) throw fail();
 
     const result: RowResult = {
       id: row.id, status, excerpt: row.excerpt ?? '', textAnonymised: row.textAnonymised ?? '',
+      digitModelVersion: row.digitModelVersion, abcModelVersion: row.abcModelVersion,
       textOriginal: row.textOriginal, label, label2, error: row.error, biasClass, biasStatus, biasError: row.biasError
     };
     if (run) {
-      const { model, provider, thresholds, abcOrder, fusionParams, mu, rowsToScore, N, temperature, max_tokens, logprobs, top_logprobs } = run;
+      const { model, provider, abcOrder, fusionParams, rowsToScore, N, temperature, max_tokens, logprobs, top_logprobs } = run;
       if (fusionParams !== undefined && !isFusionParams(fusionParams)) throw fail();
-      if (mu != null && !isMu(mu)) throw fail();
       if (rowsToScore !== undefined && (!Number.isSafeInteger(rowsToScore) || rowsToScore < 1)) throw fail();
-      if (!['abc', 'cba'].includes(abcOrder) || !Number.isFinite(thresholds?.low) ||
-          !Number.isFinite(thresholds?.high) || typeof model !== 'string' ||
+      if (!['abc', 'cba'].includes(abcOrder) || typeof model !== 'string' ||
           !['openai', 'vertex_gemini', 'ollama'].includes(provider)) throw fail();
+      if (run.biasSeed !== undefined && !Number.isSafeInteger(run.biasSeed)) throw fail();
       result.run = {
+        scoringVersion: run.scoringVersion, biasSeed: run.biasSeed,
+        digitPromptHash: run.digitPromptHash, abcPromptHash: run.abcPromptHash,
         dataset: typeof run.dataset === 'string' && run.dataset.trim() ? run.dataset : sourceName,
-        model, provider, thresholds: { low: thresholds.low, high: thresholds.high }, abcOrder,
-        fusionParams: fusionParams ? { tau: fusionParams.tau, w: fusionParams.w } : { ...DEFAULT_FUSION_PARAMS },
-        mu: mu ?? DEFAULT_MU,
+        model, provider, abcOrder,
+        fusionParams: fusionParams ? { w: fusionParams.w } : { ...DEFAULT_FUSION_PARAMS },
         fusionValidated: typeof run.fusionValidated === 'boolean' ? run.fusionValidated : undefined,
         rowsToScore, N, temperature, max_tokens, logprobs, top_logprobs
       };
     }
 
-    const validDistribution = (values: number[]) => values.every(p => Number.isFinite(p) && p >= 0) &&
+    const validDistribution = (values: number[]) => values.every(p => Number.isFinite(p) && p >= 0 && p <= 1) &&
       Math.abs(values.reduce((sum, p) => sum + p, 0) - 1) < 1e-6;
     if (digit) {
-      const { probs, classPredicted } = digit;
-      if (!CLASSES.includes(classPredicted) || !Array.isArray(probs) || probs.length !== 10 ||
-          !validDistribution(probs)) throw fail();
-      const rebuilt = scoreFromDigits(probs, run?.thresholds ?? { low: 33, high: 66 });
-      // Preserve historical method predictions, including the old upper boundary.
-      result.digit = { ...rebuilt, classPredicted, classRangeMass: rebuilt.classProbs[classPredicted] };
+      const { probs } = digit;
+      if (!Array.isArray(probs) || !validDistribution(probs)) throw fail();
+      if (probs.length === DIGITS.length) {
+        result.digit = scoreFromDigits(probs);
+      } else if (probs.length === 10) {
+        // Legacy exports stored digits 0–9. Sum the retained entries directly to preserve tiny probabilities.
+        const retained = probs.slice(1);
+        const total = retained.reduce((sum, p) => sum + p, 0);
+        if (total > 0) {
+          result.digit = scoreFromDigits(retained.map(p => p / total));
+        } else {
+          result.status = 'invalid';
+          result.error = 'Conversation is invalid because the saved probabilities only cover digit 0. Run scoring again for digits 1–9.';
+        }
+      } else throw fail();
     }
     if (abc) {
       const { pCold, pWarm, pHot, classPredicted } = abc;
       if (!CLASSES.includes(classPredicted) || !validDistribution([pCold, pWarm, pHot])) throw fail();
-      result.abc = { pCold, pWarm, pHot, classPredicted, classRangeMass: Math.max(pCold, pWarm, pHot) };
+      result.abc = abcFromProbabilities(pCold, pWarm, pHot);
     }
     // Replaying the fixed cascade also upgrades historical rows that have no step.
-    if (status === 'ok' || row.fusion) {
+    if (result.status === 'ok' || (row.fusion && result.status === status)) {
       result.fusion = fuseCascade(result.digit, result.abc, result.run?.fusionParams);
     }
     return result;

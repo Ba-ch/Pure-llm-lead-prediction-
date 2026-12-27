@@ -37,21 +37,27 @@ export function reportNotes(r: FinalEvaluation, group?: RunGroup) {
   if (m.compared && m.compared < SMALL_SAMPLE_N) notes.push(`Small sample (n = ${m.compared}). Estimates and intervals may be unstable.`);
   if (m.reviews) notes.push(`Sent to review (n = ${m.reviews}). Reviewed cases stay in the coverage denominator and are excluded from final class quality metrics.`);
   if (m.n > m.labeledCount) notes.push(`Unlabeled conversations (n = ${m.n - m.labeledCount}) contribute to prediction counts, coverage, step and gap counts, and sensitivity change counts where available. Quality metrics use human labels.`);
-  if (m.n) notes.push(`Cascade settings τ = ${m.tau}, w = ${m.w}, μ = ${m.mu}. The mass cutoff applies only to the ablation.`);
+  if (m.n) notes.push('Method 1 sums digit probabilities within 1–3 (cold), 4–6 (warm) and 7–9 (hot). The largest total determines the class and its percentage is the score.');
+  if (m.n) notes.push(`Matching classes are kept. Opposite classes go to review. Neighboring classes use a soft vote with Method 1 weight w = ${m.w} and Method 2 weight ${decimal(1 - m.w)}.`);
+  if (m.submitted) notes.push(`Global coverage uses all ${m.submitted} submitted conversations, including ${m.excluded} invalid or failed rows. Valid-case coverage uses the ${m.n} successful pairs.`);
   const run = group?.rows.find(row => row.run)?.run;
-  if (run && (run.fusionParams.tau !== m.tau || run.fusionParams.w !== m.w || (run.mu ?? m.mu) !== m.mu)) {
-    notes.push(`Saved scoring settings were τ = ${run.fusionParams.tau}, w = ${run.fusionParams.w}, μ = ${run.mu ?? 'unrecorded'}. The article analysis replays the fixed evaluation settings above.`);
+  const versions = new Set(group?.rows.flatMap(row => [row.digitModelVersion, row.abcModelVersion]).filter(Boolean));
+  if (versions.size) notes.push(`Model identifiers returned by the provider · ${[...versions].join(', ')}.`);
+  if (run?.scoringVersion) notes.push(`Scoring ${run.scoringVersion} · temperature ${run.temperature} · candidate count ${run.top_logprobs} · order ${run.abcOrder} · bias seed ${run.biasSeed ?? 'unrecorded'}.`);
+  if (run?.digitPromptHash && run.abcPromptHash) notes.push(`Prompt fingerprints (SHA-256) · Method 1 ${run.digitPromptHash} · Method 2 ${run.abcPromptHash}.`);
+  if (run && run.fusionParams.w !== m.w) {
+    notes.push(`The saved scoring weight was ${run.fusionParams.w}. The article analysis replays the fixed evaluation weight above.`);
   }
   if (m.labeledCount) notes.push(`${m.intervalLevel * 100}% percentile intervals use ${m.resamples} bootstrap draws with seed ${m.seed}. Estimates are observed scores. Paired comparisons use identical sampled indices. Cohen’s kappa uses quadratic weights. Classes with no support or predictions contribute zero to macro-F1.`);
   if (m.compared) notes.push(`Shared comparisons use ${m.compared} labeled, classified conversations. The majority baseline predicts ${m.majority}, the most frequent human label on these rows, for every draw. Ties follow ${CLASSES.join(', ')} order.`);
-  if (r.supporting.hot.m1.n) notes.push('Hot detection uses the scaled intent score for Method 1 and the hot probability for Method 2 on paired labeled rows.');
+  if (r.supporting.hot.m1.n) notes.push('Hot detection uses the sum of digit probabilities from 7 to 9 for Method 1 and the hot probability for Method 2 on labeled automatic decisions.');
   return notes;
 }
 
 export function sensitivitySummary(r: FinalEvaluation) {
   const grid = r.sensitivity;
   if (grid.length < 2) return [];
-  const fixed = grid.find(row => row.tau === r.metadata.tau && row.w === r.metadata.w);
+  const fixed = grid.find(row => row.w === r.metadata.w);
   return ([...measures, 'changed'] as const).flatMap(key => {
     const values = grid.map(row => row[key]).filter((v): v is number => v !== null);
     if (!values.length) return [];
@@ -77,6 +83,12 @@ export function reportTables(r: FinalEvaluation, context?: ReportContext): Repor
     ...classes(CLASSES.map(c => r.distributions[key][c]))
   }));
   add('distributions', 'Class distributions', m.n, distribution.filter(row => row.n > 0));
+  if (m.excluded || m.reviews) {
+    add('coverage', 'Automatic classification coverage', m.submitted, [{
+      submitted: m.submitted, excluded: m.excluded, reviews: m.reviews, classified: m.n - m.reviews,
+      coverage: r.overall.final.coverage, validCoverage: r.overall.final.validCoverage
+    }]);
+  }
   const level = m.intervalLevel * 100;
   const interval = (v: FinalEvaluation['overall']['m1']['accuracy']) =>
     v.point === null ? null : `${decimal(v.point)} [${v.lo === null ? '—' : decimal(v.lo)}, ${v.hi === null ? '—' : decimal(v.hi)}]`;
@@ -132,9 +144,8 @@ export function reportTables(r: FinalEvaluation, context?: ReportContext): Repor
 
   section = 'support';
   methods.forEach(matrix);
-  add('margin', 'Method 1 accuracy by normalized decision margin', m.labeledCount, r.marginReliability.filter(row => row.n));
   const hotN = r.supporting.hot.m1.n;
-  const hotSupport = r.distributions.human.hot;
+  const hotSupport = r.supporting.hotSupport;
   if (context && hotN) {
     const intervals = supportingIntervals(context.group.rows, r);
     add('hot', `Hot versus non-hot · ${level}% CI`, hotN, intervals.hot, intervals.notes);
@@ -151,11 +162,11 @@ export function reportTables(r: FinalEvaluation, context?: ReportContext): Repor
   }), r.cascade.agreementRate === null ? [] : [`Method agreement rate ${percent(r.cascade.agreementRate)}.`]);
   if (context && m.n) {
     const ablations = ablationReport(context.group.rows, m);
-    add('ablations', 'Ablations', m.n, ablations.rows, ablations.notes);
+    add('ablations', 'Ablations', m.n, ablations.rows, ['Quality metrics use each variant’s own labeled automatic decisions.', ...ablations.notes]);
   }
   const summary = sensitivitySummary(r);
   if (summary.length && m.n) {
-    add('sensitivity', 'Sensitivity to the margin cutoff and vote weight', m.n, summary,
+    add('sensitivity', 'Sensitivity to the soft vote weight', m.n, summary,
       [onlyDescriptive, `${r.sensitivity.length} settings · quality metrics use ${m.compared} labeled decisions. Change counts use all successful conversations.`]);
     add('sensitivity-grid', 'Sensitivity grid', m.n, r.sensitivity, [onlyDescriptive], { section: 'download' });
   }
@@ -181,6 +192,7 @@ export function cellNote(t: ReportTable, row: TableRow, key: string): string {
   }
   if (t.view === 'normalized' && value === null) return missingClass;
   if (value === null) {
+    if (key === 'validCoverage') return 'No successful pair of predictions.';
     if (key === 'weightedKappa' || row.metric === measureLabel('weightedKappa')) return 'Quadratic kappa requires variation in the ratings.';
     if (row.step === 'review' || row.gap === 2) return 'No automatic classification for these conversations.';
     if (key === 'changed') return 'The original probabilities are required for these votes.';
@@ -189,14 +201,14 @@ export function cellNote(t: ReportTable, row: TableRow, key: string): string {
   return '';
 }
 
-const integers = new Set(['n','count','support','classified','correct','labeled','sampleCount','gap','changed','missingVotes','omitted','runNumber','coldValue','warmValue','hotValue']);
+const integers = new Set(['n','count','support','submitted','excluded','reviews','classified','correct','labeled','sampleCount','gap','changed','missingVotes','omitted','runNumber','coldValue','warmValue','hotValue']);
 export function displayCell(t: ReportTable, row: TableRow, key: string): string {
   const value = row[key];
   if (value === null || cellNote(t, row, key) === missingClass) return '—';
   if (Array.isArray(value)) return JSON.stringify(value);
   if (typeof value === 'boolean') return value ? 'Yes' : 'No';
   if (typeof value !== 'number') return value;
-  if (t.view === 'normalized' || ['coverage','share','agreementRate'].includes(key)) return percent(value);
+  if (t.view === 'normalized' || ['coverage','validCoverage','share','agreementRate'].includes(key)) return percent(value);
   if (integers.has(key) || row.metric === measureLabel('changed')) return String(value);
   return decimal(value);
 }

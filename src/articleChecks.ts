@@ -14,6 +14,7 @@ export function checkReport(r: FinalEvaluation, tables: ReportTable[], context: 
   };
   const sum = (a: number[]) => a.reduce((total, v) => total + v, 0);
   const valid = context.group.rows.filter(row => row.status === 'ok' && row.digit && row.abc);
+  verify('Submitted conversations', m.submitted, context.group.rows.length);
   verify('Successful conversations', m.n, valid.length);
   verify('Labeled conversations', m.labeledCount, valid.filter(row => row.label).length);
   const sharedRows = valid.filter(row => row.label && fuseCascade(row.digit, row.abc, m).finalClass !== 'review');
@@ -55,7 +56,7 @@ export function checkReport(r: FinalEvaluation, tables: ReportTable[], context: 
     }
   }
   const ablations = tables.find(t => t.id === 'ablations');
-  const fixed = r.sensitivity.find(v => v.tau === m.tau && v.w === m.w);
+  const fixed = r.sensitivity.find(v => v.w === m.w);
   for (const key of ['m1', 'm2', 'final'] as const) {
     const shared = r.overall[key], standalone = r.standalone[key];
     const variant = key === 'final' ? 'Fixed cascade' : names[key] + ' alone';
@@ -70,10 +71,7 @@ export function checkReport(r: FinalEvaluation, tables: ReportTable[], context: 
         } else warnings.push(`${label} differs on the same rows. Shared ${other}, standalone ${point}. Check undefined-class handling and rounding.`);
       }
       if (ablation && ablation[metric] !== point) {
-        const settings = valid[0]?.run?.fusionParams;
-        if (key === 'final' && settings && (settings.tau !== m.tau || settings.w !== m.w)) {
-          footnotes.push(`${label} differs between the article protocol (${point}) and saved scoring settings (${ablation[metric]}).`);
-        } else warnings.push(`${label} differs between standalone (${point}) and ablation (${ablation[metric]}) on n = ${standalone.n}. Check the row set and class handling.`);
+        warnings.push(`${label} differs between standalone (${point}) and ablation (${ablation[metric]}) on n = ${standalone.n}. Check the row set and class handling.`);
       }
       if (key === 'final' && fixed && fixed[metric] !== other) warnings.push(`${label} is ${other} in performance and ${fixed[metric]} in the reference grid cell. Check the replay inputs.`);
       if (key !== 'final' && metric === 'macroF1') {

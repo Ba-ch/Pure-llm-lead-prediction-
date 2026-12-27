@@ -1,12 +1,15 @@
 import { kappaQuadratic, rawAgreement } from './metrics';
+import { mulberry32 } from './prng';
+import { PROTOCOL } from './protocol';
 import type { ClassName, RowResult } from './types';
 
 /** Sample row positions without replacement, including repeated conversations as separate rows. */
-export function samplePositions(size: number, N: number): Set<number> {
+export function samplePositions(size: number, N: number, seed: number = PROTOCOL.seed): Set<number> {
   if (!Number.isInteger(N) || N < 0 || N > size) throw new Error('Choose a sample size from zero to the number of loaded conversations.');
   const selected = new Set<number>();
+  const random = mulberry32(seed);
   for (let end = size - N; end < size; end++) {
-    const pick = Math.floor(Math.random() * (end + 1));
+    const pick = Math.floor(random() * (end + 1));
     selected.add(selected.has(pick) ? end : pick);
   }
   return selected;

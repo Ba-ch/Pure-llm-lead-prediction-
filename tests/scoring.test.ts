@@ -1,53 +1,41 @@
 import { describe, it, expect } from 'vitest';
 import {
-  abcFromLogprobs, classify, decisionMargin, extractAbcDistribution, extractDigitDistribution,
+  abcFromLogprobs, classify, digitToClassFixed, extractAbcDistribution, extractDigitDistribution,
   scoreDigit, scoreFromDigits
 } from '../src/scoring';
 import type { TopLogprob } from '../src/types';
-
-const t = { low: 33, high: 66 };
 
 function tok(token: string, p: number): TopLogprob {
   return { token, logprob: Math.log(p) };
 }
 
-describe('classify thresholds', () => {
-  it('cold < 33', () => expect(classify(32.9, t)).toBe('cold'));
-  it('warm at 33', () => expect(classify(33, t)).toBe('warm'));
-  it('warm at 66', () => expect(classify(66, t)).toBe('warm'));
-  it('hot > 66', () => expect(classify(66.01, t)).toBe('hot'));
-  it('respects custom thresholds', () => {
-    expect(classify(10, { low: 20, high: 50 })).toBe('cold');
-    expect(classify(55, { low: 20, high: 50 })).toBe('hot');
-  });
-});
-
-describe('normalized decision margin', () => {
-  it.each([
-    [67, 'hot', 1 / 34], [49.5, 'warm', 1], [0, 'cold', 1], [100, 'hot', 1],
-    [33, 'warm', 0], [66, 'warm', 0]
-  ] as const)('intent score %s', (score, expectedClass, margin) => {
-    expect(classify(score, t)).toBe(expectedClass);
-    expect(decisionMargin(score, t)).toBeCloseTo(margin, 10);
-  });
-  it('handles a zero-width warm interval and clamps to the unit interval', () => {
-    expect(decisionMargin(50, { low: 50, high: 50 })).toBe(0);
-    expect(decisionMargin(-1, t)).toBe(1);
-    expect(decisionMargin(101, t)).toBe(1);
+describe('fixed digit ranges', () => {
+  it.each(['cold','cold','cold','warm','warm','warm','hot','hot','hot'].map((c,d) => [d + 1,c] as const))(
+    'digit %i gives %s with a score of 100', (digit, expected) => {
+      expect(scoreDigit([tok(String(digit), 1)])).toMatchObject({ topDigit: digit, classPredicted: expected, score: 100 });
+    });
+  it('breaks equal class sums in cold, warm, hot order', () => {
+    expect(classify({ cold: 0.4, warm: 0.4, hot: 0.2 })).toBe('cold');
+    expect(classify({ cold: 0, warm: 0.5, hot: 0.5 })).toBe('warm');
   });
 });
 
 describe('extractDigitDistribution', () => {
-  it('normalises over digits, ignoring letters', () => {
-    const probs = extractDigitDistribution([tok('5', 0.5), tok(' 7', 0.3), tok('A', 0.2)]);
+  it('normalises over 1–9, ignoring zero and letters even when zero dominates', () => {
+    const probs = extractDigitDistribution([tok('5', 0.05), tok(' 7', 0.03), tok('A', 0.02), tok(' 0', 0.9)]);
+    expect(probs).toHaveLength(9);
     expect(probs.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 10);
-    expect(probs.filter(p => p === 0)).toHaveLength(8);
-    expect(probs[5]).toBeCloseTo(0.5 / 0.8, 6);
-    expect(probs[7]).toBeCloseTo(0.3 / 0.8, 6);
+    expect(probs.filter(p => p === 0)).toHaveLength(7);
+    expect(probs[4]).toBeCloseTo(0.5 / 0.8, 6);
+    expect(probs[6]).toBeCloseTo(0.3 / 0.8, 6);
+  });
+  it('rejects zero as a digit and marks zero-only responses invalid', () => {
+    expect(() => digitToClassFixed(0)).toThrow();
+    expect(() => scoreDigit([tok('0', 1)])).toThrow(/invalid.*no digit 1–9/);
   });
   it('sums duplicate digits', () => {
     const probs = extractDigitDistribution([tok('3', 0.4), tok(' 3', 0.2)]);
-    expect(probs[3]).toBeCloseTo(1, 10);
+    expect(probs[2]).toBeCloseTo(1, 10);
   });
   it('tolerates missing/invalid logprobs', () => {
     const top = [
@@ -56,51 +44,46 @@ describe('extractDigitDistribution', () => {
       { token: '6', logprob: Math.log(0.4) }
     ];
     const probs = extractDigitDistribution(top);
-    expect(probs[4] + probs[6]).toBeCloseTo(1, 10);
-    expect(probs[5]).toBe(0);
+    expect(probs[3] + probs[5]).toBeCloseTo(1, 10);
+    expect(probs[4]).toBe(0);
   });
   it('throws when no digit present', () => {
     expect(() => extractDigitDistribution([tok('A', 0.5), tok('B', 0.5)])).toThrow(/invalid.*no digit/);
   });
 });
 
-describe('scoreFromDigits expectation', () => {
-  it('score = 100 * E[d] / 9', () => {
-    const probs = new Array(10).fill(0);
-    probs[9] = 1;
-    const r = scoreFromDigits(probs, t);
-    expect(r.score).toBeCloseTo(100, 10);
-    expect(r.classPredicted).toBe('hot');
+describe('Method 1 class range probability mass', () => {
+  it('scores 45 and selects warm even though digit 2 is most probable', () => {
+    const probabilities = [0.03, 0.30, 0.02, 0.15, 0.20, 0.10, 0.05, 0.05, 0.10];
+    const fromTokens = scoreDigit(probabilities.map((p, d) => tok(String(d + 1), p)));
+    for (const r of [scoreFromDigits(probabilities), fromTokens]) {
+      expect(r.topDigit).toBe(2);
+      expect(r.classPredicted).toBe('warm');
+      expect(r.score).toBeCloseTo(45, 10);
+      expect(r.classRangeMass).toBeCloseTo(0.45, 10);
+      expect(r.classProbs.cold).toBeCloseTo(0.35);
+      expect(r.classProbs.warm).toBeCloseTo(0.45);
+      expect(r.classProbs.hot).toBeCloseTo(0.20);
+      expect(r).not.toHaveProperty('margin');
+    }
   });
-  it('class range probability mass uses fixed 0-3/4-6/7-9 ranges', () => {
-    const probs = new Array(10).fill(0);
-    probs[5] = 1;
-    const r = scoreFromDigits(probs, t);
-    expect(r.classPredicted).toBe('warm');  // score ~55.5
-    expect(r.classRangeMass).toBeCloseTo(1, 10); // all mass in 4-6
+  it('adds the entire cold range, including duplicate tokens', () => {
+    const r = scoreDigit([tok('1',0.15),tok('2',0.2),tok(' 2',0.1),tok('3',0.15),tok('9',0.4)]);
+    expect(r.classPredicted).toBe('cold');
+    expect(r.score).toBeCloseTo(60);
+    expect(r.classProbs.warm).toBe(0);
+    expect(r.classProbs.hot).toBeCloseTo(0.4);
   });
-  it('threshold shift can move class away from digit range', () => {
-    const probs = new Array(10).fill(0);
-    probs[3] = 1;  // score ~33.3
-    const r = scoreFromDigits(probs, { low: 20, high: 66 });
-    expect(r.classPredicted).toBe('warm');   // threshold-defined
-    expect(r.classRangeMass).toBeCloseTo(0, 10); // range 4-6 excludes digit 3
-  });
-});
-
-describe('scoreDigit end-to-end', () => {
-  it('sums fixed ranges even for very small probabilities', () => {
-    const r = scoreDigit(['3', '4', '6', '7'].map(token => ({ token, logprob: -1000 })), t);
+  it('sums fixed ranges even for very small log probabilities', () => {
+    const r = scoreDigit(['3','4','6','7'].map(token => ({ token, logprob: -1000 })));
     expect(r.classProbs).toEqual({ cold: 0.25, warm: 0.5, hot: 0.25 });
-    expect(Object.values(r.classProbs).reduce((sum, p) => sum + p, 0)).toBeCloseTo(1);
     expect(r.classRangeMass).toBe(0.5);
-    expect(r.margin).toBeCloseTo(decisionMargin(100 * 5 / 9, t));
+    expect(r.score).toBe(50);
   });
-  it('matches hand-computed expectation', () => {
-    const r = scoreDigit([tok('4', 0.5), tok('6', 0.5)], t);
-    expect(r.expectation).toBeCloseTo(5, 10);
-    expect(r.score).toBeCloseTo(100 * 5 / 9, 10);
-    expect(r.topDigit === 4 || r.topDigit === 6).toBe(true);
+  it('rejects absent, invalid and unnormalized saved distributions', () => {
+    for (const probs of [[], Array(9).fill(0), Array(9).fill(NaN), Array(9).fill(1), Array(10).fill(0.1)]) {
+      expect(() => scoreFromDigits(probs)).toThrow(/invalid/);
+    }
   });
 });
 

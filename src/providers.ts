@@ -11,7 +11,7 @@ export const PROVIDERS = {
     hint: 'Use the OpenAI API or an OpenAI-compatible Chat Completions endpoint that returns token probabilities.',
     models: {
       'gpt-4.1': 'Single-pass token probabilities and a direct replacement for GPT-4o. OpenAI has announced its retirement.',
-      'gpt-4.1-mini': 'Fast, low-cost classification and 0–9 intent scoring. OpenAI has announced its retirement.',
+      'gpt-4.1-mini': 'Fast, low-cost classification and 1–9 intent scoring. OpenAI has announced its retirement.',
       'gpt-4.1-nano': 'Low-cost, high-throughput scoring. The official OpenAI endpoint has retired this model.',
       'gpt-6.2-sol': 'General-purpose reasoning model. The official OpenAI endpoint requires reasoning and cannot return the logprobs used for scoring.',
       'gpt-6-luna': 'Lightweight current-generation model with token probabilities when reasoning is disabled.'

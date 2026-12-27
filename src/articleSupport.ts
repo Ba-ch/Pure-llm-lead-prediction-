@@ -1,3 +1,4 @@
+import { fuseCascade } from './fusion';
 import { bootstrapCI, pairedBootstrapDiff } from './bootstrap';
 import { auc, brier, ece, macroF1, reliability } from './metrics';
 import { decimal } from './articleConfig';
@@ -5,12 +6,13 @@ import type { FinalEvaluation } from './finalEvaluation';
 import type { RowResult } from './types';
 import { FIELD_HELP } from './fieldHelp';
 
-/** Reuse the original label panel's statistics, index order and percentile intervals. */
+/** Use the same labeled automatic decisions as the main comparisons. */
 export function supportingIntervals(rows: readonly RowResult[], r: FinalEvaluation) {
-  const labeled = rows.filter(row => row.status === 'ok' && row.label && row.digit && row.abc);
+  const labeled = rows.filter(row => row.status === 'ok' && row.label && row.digit && row.abc &&
+    fuseCascade(row.digit, row.abc, r.metadata).finalClass !== 'review');
   const truth = labeled.map(row => row.label!);
   const y = truth.map(c => c === 'hot' ? 1 : 0);
-  const values = { m1: labeled.map(row => row.digit!.score / 100), m2: labeled.map(row => row.abc!.pHot) };
+  const values = { m1: labeled.map(row => row.digit!.classProbs.hot), m2: labeled.map(row => row.abc!.pHot) };
   const predictions = { m1: labeled.map(row => row.digit!.classPredicted), m2: labeled.map(row => row.abc!.classPredicted) };
   const indexed = <T>(v: T[], idx: Uint32Array) => Array.from(idx, i => v[i]);
   const { resamples, seed } = r.metadata;

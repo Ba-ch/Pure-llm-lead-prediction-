@@ -37,19 +37,19 @@ The app opens at **http://localhost:5173**
 - Choose a **CSV, XLSX, or JSONL** file
 - Select the **conversation column** (required)
 - Optionally select **label** and **label_2** columns for evaluation
-- Configure **anonymization** (emails, phone numbers, custom regex)
+- Review **anonymization** and add custom patterns if needed.
 - Click **"Load / refresh"**
 
 ### 4. Run scoring (Scoring tab)
 
-- Adjust **class thresholds** (default 33 / 66) if needed
+- Review the fixed digit ranges and the soft vote weight.
 - Check the fixed cascade settings shown in Scoring.
 - Click **"Start scoring"**
 - Wait for progress bar to complete
 
 ### 5. View results (Results tab)
 
-- See the **results table** with intent scores, predictions, and class range probability mass
+- See the **results table** with Method 1 scores, predictions, and class range probability mass
 - Review **score histograms** and **class distribution**
 - If labels were provided, see **evaluation metrics** (AUC, macro-F1, confusion matrices, etc.)
 
@@ -121,6 +121,7 @@ Markers are **case-insensitive**: `BOT:`, `Bot:`, `AGENT:`, `ASSISTANT:` all wor
 You can customize synonyms in the **Label synonyms** section.
 
 **Anonymization:**
+- Local rules mask likely names, emails and phone numbers before either request. Name detection is approximate. Check for missed names and unintended matches.
 - ✓ Emails: Removes or masks email addresses
 - ✓ Phone numbers: Removes or masks phone numbers with international support
 - ✓ Custom regex: Add patterns like `\bcustomer[ ]?id[ ]?\d+\b` to mask customer IDs
@@ -146,10 +147,10 @@ After clicking "Load / refresh", you see:
 
 The app uses **two system prompts**:
 
-1. **Method 1 (0-9 scale)**: Asks the LLM to score intent on a 0-9 scale in a **single token**
+1. **Method 1 (1-9 scale)**: Asks the LLM to score intent on a 1-9 scale in a **single token**
    - File: `src/prompts/v1.txt`
-   - Scoring: Expected value over `top_logprobs` digits
-   - Result: 0-100 score
+   - Add the probabilities of digits 1–3 for cold, 4–6 for warm and 7–9 for hot.
+   - The class with the largest total wins. Its percentage is the score.
 
 2. **Method 2 (A/B/C)**: Asks the LLM to choose A, B, or C
    - File: `src/prompts/abc.txt`
@@ -160,14 +161,7 @@ Both methods are run on **every conversation**, and their results are **compared
 
 **Configuration:**
 
-- **Class thresholds** (33 / 66): Used to convert the 0-100 score to a class
-  - Score < 33 → cold
-  - 33 ≤ score ≤ 66 → warm
-  - Score > 66 → hot
-
-  *Note:* The class range probability mass in Method 1 uses fixed digit ranges (0-3, 4-6, 7-9) which may differ from thresholds.
-
-- **Fixed cascade** keeps matching predictions and sends opposite predictions to review. For neighboring classes, Method 1 decides when its normalized decision margin reaches the cutoff. Otherwise both methods vote using their class probabilities.
+- **Fixed cascade** keeps matching predictions, sends opposite predictions to review and always combines neighboring classes by soft voting. The weight `w` controls Method 1’s share of the vote.
 
 - **A/B/C order**: 
   - `abc` (default): A=cold, B=warm, C=hot
@@ -191,14 +185,14 @@ Both methods are run on **every conversation**, and their results are **compared
 - **Export JSON** saves `results`, `positionBias` and `dataDictionary` together. Import also accepts earlier arrays of results.
 - **Export detailed CSV** includes the conversation as scored and the calculations. Original text is optional. CSV downloads include a separate `data-dictionary.csv`. If the browser blocks a second download, select **Data dictionary CSV**.
 - Focus or hover over the **i** beside a field for help. Escape dismisses the explanation.
-- **Import JSON**: Load previously saved results
+- **Import JSON** loads previously saved results. The application recomputes both class predictions from the probabilities. The scientific report and its ablations share the configured weight even if a historical run used a different weight.
 - **Clear cache**: Delete IndexedDB cache to force re-evaluation
 
 ---
 
-### Selecting cascade parameters
+### Optional validation of the cascade weight
 
-Prepare two separate labeled datasets before scoring. Use the same model, prompt, label mapping and thresholds for both. Save each run with **Export JSON**. Use only the validation export for selection.
+Prepare two separate labeled datasets before scoring. Use the same model, prompt and label mapping for both. Save each run with **Export JSON**. Use only the validation export for selection.
 
 ```sh
 npm run fusion:validate -- validation.json
@@ -207,26 +201,28 @@ npm run fusion:evaluate -- test.json
 
 The first command writes `src/fusionParams.json`. The second command reads the frozen settings and reports test metrics and comparisons without saving changes. Both work locally on saved predictions. Rebuild a deployed app to pick up a changed settings file. Until validation, the app marks its initial settings as provisional.
 
+A scoring run records SHA-256 fingerprints for its two prompts, the scoring version and the bias seed. A provider may return a model alias without an exact snapshot. For repeat experiments, keep the original prompt text and choose a pinned model when possible.
+
 ### Step 4: Results Tab
 
-Use the small **i** in each table heading to read the column definition. Search by row ID or conversation text, then combine status, final class, human label, method agreement, method predictions and intent score limits. **Hide filters** collapses the controls while keeping your filters and current page. **Show filters** brings them back. **Clear filters** restores all rows even when the controls are hidden.
+Use the small **i** in each table heading to read the column definition. Search by row ID or conversation text, then combine status, final class, human label, method agreement, method predictions and Method 1 score limits. **Hide filters** collapses the controls while keeping your filters and current page. **Show filters** brings them back. **Clear filters** restores all rows even when the controls are hidden.
 
 Choose 10, 25, 50 or 100 rows per page. Both Results CSV downloads include all matching rows across pages. Charts and evaluation metrics use the full run.
 
 **What it shows (always):**
 
 - **Results table**: One row per conversation with:
-  - `score`: 0-100 intent score from Method 1
-  - `class_digit`: Threshold classification (cold/warm/hot)
+  - `score`: 0-100 Method 1 score from Method 1
+  - `class_digit` identifies the range with the largest probability sum.
   - `class_range_mass_digit` and `class_range_mass_abc` show class range probability mass for each method.
-  - `margin` shows the normalized decision margin. Values near zero indicate a decision close to a threshold.
+  - `class_prob_cold`, `class_prob_warm` and `class_prob_hot` give the three digit-range totals.
   - `status` records success, an invalid conversation or a processing error. Open **View conversation** to inspect the transcript and calculations.
   - `p_cold`, `p_warm`, `p_hot`: Probabilities from Method 2 (A/B/C)
   - `agreement`: Whether both methods agree
   - `gap`: Class difference between methods (0=same, 1=adjacent, 2=far)
   - `final_class` gives the cascade decision.
   - `step` identifies how the decision was reached. Only a soft vote has a `fusedMass` value.
-  - `tau` and `w` record the cascade settings. The additional cutoff `mu` only affects the comparison.
+  - `w` records the weight of Method 1 in a soft vote.
   - `label`: True label (if provided)
 
 - **Score histogram**: Distribution of scores 0-100
@@ -246,7 +242,7 @@ Choose 10, 25, 50 or 100 rows per page. Both Results CSV downloads include all m
   - ΔAUC: Difference in AUC
   - ΔMacro-F1: Difference in macro-F1
 
-- **Fixed cascade and comparisons** reports coverage over successful rows. Accuracy, macro-F1 and quadratic weighted kappa use only classified conversations with a human label. Method agreement and gap counts refer to the two original predictions, including cases sent to review.
+- **Global coverage** counts automatic classifications over all submitted rows, including errors and invalid input. **Valid-case coverage** divides the same count by successful pairs. Accuracy, macro-F1 and quadratic weighted kappa use only classified conversations with a human label. Method agreement and gap counts refer to the two original predictions, including cases sent to review.
 - Inspect both methods alone, the cascade without soft voting, the cascade without review, and the extra mass requirement. These comparisons leave the final decision unchanged.
 
 - **Confusion matrices**: Rows = true label, columns = predicted label
@@ -304,12 +300,12 @@ user: Yes, I called from [PHONE]. I want to buy.
 
 ### Scores and Classes
 
-**Method 1 (0-9 scale):**
-- LLM picks a single digit 0-9
+**Method 1 (1-9 scale):**
+- LLM picks a single digit 1-9
 - Probabilities from `top_logprobs` are summed per digit
-- Expected value = Σ(digit × probability) / 9
-- Score = 100 × expected value
-- Class determined by thresholds (33 / 66 by default)
+- A conversation with 35% cold, 45% warm and 20% hot receives class **warm** and score **45**. The strongest single digit can belong to a different range.
+- A high score means a high probability for the predicted class, including cold. Hot detection uses only the sum for digits 7–9.
+- New runs use the 1–9 prompt and a separate Method 1 cache. When you import an older JSON file, the app discards digit 0 and rescales the remaining probabilities to total 100%. Rows with no remaining probability are marked invalid and need a new scoring run.
 
 **Method 2 (A/B/C):**
 - LLM picks A, B, or C
@@ -459,9 +455,8 @@ user: Yes, I called from [PHONE]. I want to buy.
    - Try the connection test again
    - Try a different model
 
-2. **Thresholds are set wrong:**
-   - If `low >= high`, classification breaks
-   - Default is 33 and 66; check Scoring tab
+2. **Check the winning range**
+   - Open the conversation details and compare the three range totals. Equal totals use cold, warm, hot order.
 
 3. **Labels not normalized:**
    - Go back to Data tab
@@ -529,10 +524,10 @@ Unknown labels: label row 5: "uncertain", label row 10: "maybe"
 
 ### Why two methods?
 
-**Method 1 (0-9 scale):**
+**Method 1 (1-9 scale):**
 - Simple: One number per conversation
 - Intuitive: Scales from 0-100
-- Interpretable: Expected value is easy to explain
+- The three class range totals add up to one.
 
 **Method 2 (A/B/C):**
 - Discrete: Exact class prediction
@@ -581,7 +576,7 @@ This way, the provider sees intent signals but not personally identifiable infor
 2. **Test connection first:** Always click "Test connection" after changing settings
 3. **Anonymize thoroughly:** Review before/after preview on Data tab
 4. **Validate labels:** Check label distribution shows reasonable class counts
-5. **Don't tune thresholds on test data:** Use bootstrap CIs to avoid overfitting
+5. **Don't tune vote weights on test data:** Use bootstrap CIs to avoid overfitting
 6. **Check coverage alongside macro-F1.** Sending difficult cases to review affects which predictions are evaluated.
 7. **Large samples are better:** < 30 labeled rows = unreliable metrics
 8. **Monitor API costs:** Concurrency × rows = total calls; 1000 rows at concurrency 10 = fast but expensive
@@ -626,7 +621,7 @@ Each figure has SVG and 300 dpi PNG downloads. Each report table has CSV and JSO
 
 ### Data and verification
 
-`computeFinalEvaluation(rows, config)` accepts successful application rows with both method results, or compact `EvaluationConversation` records with codes 0 (cold), 1 (warm) and 2 (hot). Compact records should provide the fixed reference decision and step. Include the original `digit` and `abc` objects to replay every soft vote. For hot detection alone, compact rows can provide `score` (0–100) and `pHot` (0–1). Optional `human2` and `biasClass` supply the second reviewer and the remapped opposite-order prediction. Unavailable evidence is never inferred from the predicted class.
+`computeFinalEvaluation(rows, config)` accepts successful application rows with both method results, or compact `EvaluationConversation` records with codes 0 (cold), 1 (warm) and 2 (hot). Compact records should provide the fixed reference decision and step. Include the original `digit` and `abc` objects to replay every soft vote. For hot detection alone, compact rows can provide `m1Hot` (the Method 1 hot range probability) and `pHot` (the Method 2 hot probability), both from zero to one. Optional `human2` and `biasClass` supply the second reviewer and the remapped opposite-order prediction. Unavailable evidence is never inferred from the predicted class.
 
 The private 61-row regression can be run with a scoring export, with original conversation text unchecked. Use the ignored path `tests/fixtures/results-61.json` or set an explicit path in PowerShell.
 
@@ -635,7 +630,7 @@ $env:FINAL_EVALUATION_61 = 'C:\path\to\results.json'
 npm.cmd test -- tests/finalEvaluation.regression.test.ts
 ```
 
-The regression checks nine standalone figures at three decimals. It skips when the default fixture is absent and fails if an explicitly configured file cannot be read.
+The regression checks the original Method 2 metrics and compares the updated evaluation with independent standalone calculations on a full scoring export. It skips when the default fixture is absent and fails if an explicitly configured file cannot be read.
 
 ## Security & Privacy
 

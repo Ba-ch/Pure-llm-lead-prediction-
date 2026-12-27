@@ -43,7 +43,7 @@
 | 1 | Upload file (CSV/XLSX/JSONL) | Columns appear in dropdowns |
 | 2 | Select conversation column | Required |
 | 3 | Select label column | Optional; needed for evaluation |
-| 4 | Configure anonymization | Emails ☑ Phones ☑ |
+| 4 | Check masked text | Check likely names, emails and phones. Add custom rules if needed. |
 | 5 | Click "Load / refresh" | See distribution + preview |
 
 **Row format in CSV:**
@@ -63,11 +63,10 @@ user: Too expensive, goodbye
 ### Scoring Tab
 | Setting | Options | Purpose |
 |---------|---------|---------|
-| Low threshold | 0-100 (default: 33) | Score < low → cold |
-| High threshold | 0-100 (default: 66) | Score > high → hot |
+| Method 1 | Cold 1–3, warm 4–6, hot 7–9 | Sum each range and use the largest total as a percentage. |
 | Position bias sample size (N) | 0 to the number of conversations | Compare both letter orders on a random sample |
 | Candidate tokens | 10–20, default 20 | Number requested for the single output token |
-| Fixed cascade | Agreement, contradiction, margin, soft vote | Opposite predictions go to review. Parameters come from `src/fusionParams.json`. |
+| Fixed cascade | Agreement, contradiction, soft vote | Opposite predictions go to review. Parameters come from `src/fusionParams.json`. |
 | A/B/C order | abc / cba | Test for position bias |
 | Custom prompt | (optional) | Test prompt variations |
 
@@ -101,7 +100,7 @@ user: Too expensive, goodbye
 **What it shows:** Misclassified rows (predicted ≠ label)
 
 **Radio buttons:**
-- **Method 1 (0-9)**: Show errors from digit-based scoring
+- **Method 1 (1-9)**: Show errors from digit-based scoring
 - **Method 2 (A/B/C)**: Show errors from letter-based scoring
 - **Final fusion**: Show errors from fused result
 
@@ -155,11 +154,11 @@ user: Just looking","cold","cold"
 
 ## Important Concepts
 
-**Method 1 (0-9 score):**
-- Input: Single digit 0-9
-- Scoring: Expected value = Σ(digit × probability) / 9
-- Output: 0-100 score
-- Class range probability mass sums renormalized probabilities in fixed ranges (0-3, 4-6, 7-9)
+**Method 1 (1-9 score):**
+- Input: Single digit 1-9
+- Add all probabilities within each digit range. The largest sum determines the class.
+- A distribution of 35% cold, 45% warm and 20% hot gives warm with a score of 45.
+- Class range probability mass sums renormalized probabilities in fixed ranges (1-3, 4-6, 7-9)
 
 **Method 2 (A/B/C class):**
 - Input: Single letter A, B, or C
@@ -212,7 +211,7 @@ user: Just looking","cold","cold"
 | `GUIDE.md` | Complete guide with all details |
 | `TROUBLESHOOT_RESULTS.md` | Debugging Results tab issues |
 | `QUICK_REFERENCE.md` | This file |
-| `src/prompts/v1.txt` | Method 1 (0-9) system prompt |
+| `src/prompts/v1.txt` | Method 1 (1-9) system prompt |
 | `src/prompts/abc.txt` | Method 2 (A/B/C) system prompt |
 | `.github/workflows/deploy.yml` | GitHub Pages auto-deploy config |
 

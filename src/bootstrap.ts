@@ -1,3 +1,4 @@
+import { PROTOCOL } from './protocol';
 import { mulberry32 } from './prng';
 
 export interface CI { mean: number; lo: number; hi: number; }
@@ -10,9 +11,9 @@ export interface CI { mean: number; lo: number; hi: number; }
 export function bootstrapCI(
   n: number,
   stat: (indices: Uint32Array) => number,
-  B = 1000,
-  seed = 42,
-  alpha = 0.05,
+  B: number = PROTOCOL.resamples,
+  seed: number = PROTOCOL.seed,
+  alpha: number = PROTOCOL.alpha,
   onOmitted?: (count: number) => void
 ): CI {
   if (n === 0) return { mean: NaN, lo: NaN, hi: NaN };
@@ -40,9 +41,9 @@ export function pairedBootstrapDiff(
   n: number,
   statA: (idx: Uint32Array) => number,
   statB: (idx: Uint32Array) => number,
-  B = 1000,
-  seed = 42,
-  alpha = 0.05,
+  B: number = PROTOCOL.resamples,
+  seed: number = PROTOCOL.seed,
+  alpha: number = PROTOCOL.alpha,
   onOmitted?: (count: number) => void
 ): CI {
   if (n === 0) return { mean: NaN, lo: NaN, hi: NaN };

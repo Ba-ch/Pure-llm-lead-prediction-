@@ -3,7 +3,7 @@ import { addFormHelp, fieldLabel } from './help';
 import Papa from 'papaparse';
 import * as XLSX from 'xlsx';
 import { anonymise, DEFAULT_ANON, validateCustomPatterns } from '../anonymize';
-import { DEFAULT_SYNONYMS, normaliseLabels, parseConversation, formatConversation, type LabelSynonyms } from '../parse';
+import { DEFAULT_SYNONYMS, normaliseLabels, conversationTurns, formatConversation, type LabelSynonyms } from '../parse';
 import type { ClassName } from '../types';
 import { CLASSES } from '../types';
 import { state, type DataRow } from './state';
@@ -15,6 +15,8 @@ async function readFile(file: File): Promise<ParsedTable> {
   if (ext === 'csv') {
     const text = await file.text();
     const r = Papa.parse<Record<string, unknown>>(text, { header: true, skipEmptyLines: true });
+    const error = r.errors.find(e => e.code !== 'UndetectableDelimiter');
+    if (error) throw new Error(`CSV${error.row == null ? '' : ' record ' + (error.row + 1)} — ${error.message}`);
     const headers = r.meta.fields ?? [];
     return { headers, rows: r.data };
   }
@@ -28,7 +30,17 @@ async function readFile(file: File): Promise<ParsedTable> {
   }
   if (ext === 'jsonl') {
     const text = await file.text();
-    const rows = text.split('\n').filter(Boolean).map(l => JSON.parse(l) as Record<string, unknown>);
+    const rows: Record<string, unknown>[] = [];
+    for (const [i, line] of text.split('\n').entries()) {
+      if (!line.trim()) continue;
+      try {
+        const record: unknown = JSON.parse(line);
+        if (!record || typeof record !== 'object' || Array.isArray(record)) throw new Error();
+        rows.push(record as Record<string, unknown>);
+      } catch {
+        throw new Error(`Expected a JSON object on line ${i + 1}.`);
+      }
+    }
     const headers = Array.from(new Set(rows.flatMap(r => Object.keys(r))));
     return { headers, rows };
   }
@@ -56,14 +68,8 @@ export function renderData(host: HTMLElement): void {
 
       <div class="panel">
         <h3>Anonymization before sending</h3>
-        <div class="row">
-          <label class="shrink" style="display:flex;align-items:center;gap:6px;margin:0;">
-            <input id="d-anon-email" type="checkbox" checked /> Emails
-          </label>
-          <label class="shrink" style="display:flex;align-items:center;gap:6px;margin:0;">
-            <input id="d-anon-phone" type="checkbox" checked /> Phone numbers
-          </label>
-        </div>
+        <p>Emails, phone numbers and likely names are masked locally before scoring.
+          Name detection can miss names or mask other words. Check the preview and add patterns for your data.</p>
         <div>
           <label>Custom regex patterns (one per line)</label>
           <textarea id="d-anon-custom" rows="3" placeholder="\\bcustomer number \\d+\\b"></textarea>
@@ -107,8 +113,6 @@ export function renderData(host: HTMLElement): void {
   const colLabel = $<HTMLSelectElement>('d-col-label');
   const colLabel2 = $<HTMLSelectElement>('d-col-label2');
   const limit = $<HTMLInputElement>('d-limit');
-  const anonEmail = $<HTMLInputElement>('d-anon-email');
-  const anonPhone = $<HTMLInputElement>('d-anon-phone');
   const anonCustom = $<HTMLTextAreaElement>('d-anon-custom');
   const anonErr = $<HTMLDivElement>('d-anon-regex-err');
   const synCold = $<HTMLInputElement>('d-syn-cold');
@@ -124,11 +128,9 @@ export function renderData(host: HTMLElement): void {
 
   addFormHelp(host, {
     'd-file': 'file', 'd-col-text': 'colText', 'd-col-label': 'colLabel', 'd-col-label2': 'colLabel2',
-    'd-limit': 'limitN', 'd-anon-email': 'emails', 'd-anon-phone': 'phones', 'd-anon-custom': 'customPatterns',
+    'd-limit': 'limitN', 'd-anon-custom': 'customPatterns',
     'd-syn-cold': 'synCold', 'd-syn-warm': 'synWarm', 'd-syn-hot': 'synHot'
   });
-  anonEmail.checked = state.anon.emails;
-  anonPhone.checked = state.anon.phones;
   anonCustom.value = state.anon.customPatterns.join('\n');
   synCold.value = state.synonyms.cold.join(', ');
   synWarm.value = state.synonyms.warm.join(', ');
@@ -140,8 +142,16 @@ export function renderData(host: HTMLElement): void {
   fileInput.onchange = async () => {
     const f = fileInput.files?.[0];
     if (!f) return;
+    table = null;
+    state.rows = [];
+    count.textContent = '';
+    errors.replaceChildren();
+    $('d-columns').style.display = dist.style.display = preview.style.display = 'none';
     try {
-      table = await readFile(f);
+      const parsed = await readFile(f);
+      if (fileInput.files?.[0] !== f) return;
+      if (!parsed.headers.length || !parsed.rows.length) throw new Error('No conversation records found.');
+      table = parsed;
       $('d-columns').style.display = '';
       const fill = (sel: HTMLSelectElement, includeBlank: boolean) => {
         sel.innerHTML = includeBlank ? '<option value="">—</option>' : '';
@@ -163,7 +173,7 @@ export function renderData(host: HTMLElement): void {
       if (l2) colLabel2.value = l2;
       count.textContent = `${table!.rows.length} rows imported`;
     } catch (e) {
-      errors.innerHTML = `<div class="status err">File read error: ${(e as Error).message}</div>`;
+      errors.innerHTML = `<div class="status err">File read error: ${esc((e as Error).message)}</div>`;
     }
   };
 
@@ -175,7 +185,7 @@ export function renderData(host: HTMLElement): void {
     const regexErrs = validateCustomPatterns(patterns);
     if (regexErrs.length) {
       anonErr.innerHTML = regexErrs.map(e =>
-        `<div class="status err">Regex line ${e.index + 1}: ${e.error}</div>`).join('');
+        `<div class="status err">Regex line ${e.index + 1}: ${esc(e.error)}</div>`).join('');
       return;
     } else {
       anonErr.innerHTML = '';
@@ -222,18 +232,27 @@ export function renderData(host: HTMLElement): void {
       return;
     }
 
-    state.anon = { emails: anonEmail.checked, phones: anonPhone.checked, customPatterns: patterns };
+    state.anon = { ...DEFAULT_ANON, customPatterns: patterns };
     state.synonyms = synonyms;
     state.limitN = limitN;
     const rows: DataRow[] = rawRows.map((r, i) => {
-      const raw = String(r[colT] ?? '');
-      const turns = parseConversation(raw);
+      const cell = r[colT];
+      let turns: ReturnType<typeof conversationTurns>;
+      let inputError: string | undefined;
+      try {
+        turns = conversationTurns(cell);
+        if (!turns.some(t => t.content.trim())) inputError = 'Empty conversation.';
+      } catch (error) {
+        inputError = (error as Error).message;
+        turns = [];
+      }
+      const raw = typeof cell === 'object' && cell !== null ? JSON.stringify(cell) : String(cell ?? '');
       const anonymisedText = formatConversation(turns.map(t => ({
         role: t.role, content: anonymise(t.content, state.anon)
       })));
       return {
         id: String(i + 1),
-        rawText: raw,
+        rawText: raw, inputError,
         anonymised: anonymisedText,
         label: labels[i] ?? undefined,
         label2: labels2[i] ?? undefined
@@ -241,7 +260,8 @@ export function renderData(host: HTMLElement): void {
     });
     state.dataset = fileInput.files?.[0]?.name;
     state.rows = rows;
-    count.textContent = `${rows.length} rows ready for scoring`;
+    const skipped = rows.filter(row => row.inputError).length;
+    count.textContent = `${rows.length - skipped} rows ready for scoring` + (skipped ? ` · ${skipped} invalid rows will be kept without sending them to the model.` : '');
 
     // Class distribution
     if (colL) {
@@ -263,7 +283,7 @@ export function renderData(host: HTMLElement): void {
       `<details open><summary>Row ${r.id}</summary>
         <div class="kv">
           <div class="k">${fieldLabel('textOriginal', 'Before')}</div><div class="conv-preview">${esc(r.rawText)}</div>
-          <div class="k">${fieldLabel('textAnonymised', 'After')}</div><div class="conv-preview">${esc(r.anonymised)}</div>
+          <div class="k">${fieldLabel('textAnonymised', 'After')}</div><div class="conv-preview">${esc(r.inputError ?? r.anonymised)}</div>
         </div></details>`).join('');
     preview.style.display = '';
   };
@@ -271,6 +291,4 @@ export function renderData(host: HTMLElement): void {
   function esc(s: string): string {
     return s.replace(/[<>&]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;'}[c] as string));
   }
-
-  void DEFAULT_ANON; // keep import used for defaults reference
 }

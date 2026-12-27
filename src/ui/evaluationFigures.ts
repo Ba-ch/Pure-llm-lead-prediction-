@@ -1,3 +1,4 @@
+import { fuseCascade } from '../fusion';
 import { decimal as formatNumber, missingClass, percent, rareNote } from '../articleConfig';
 import type { FinalEvaluation } from '../finalEvaluation';
 import { reliability } from '../metrics';
@@ -112,7 +113,7 @@ export function evaluationGraphs(r: FinalEvaluation) {
       x += width;
     }
   });
-  const steps = { agreement: 'Agreement', margin: 'Margin', softVote: 'Soft vote', review: 'Review' };
+  const steps = { agreement: 'Agreement', softVote: 'Soft vote', review: 'Review' };
   const decisions = [
     { name: 'Decisions by step', bars: r.cascade.steps.filter(s => s.count).map(({ step, count }) =>
       ({ name: steps[step], value: count, color: step === 'review' ? violet : blue })) },
@@ -168,7 +169,7 @@ export function matrixFigure(r: FinalEvaluation, system: keyof FinalEvaluation['
 /** Preserve the original score histogram and occupied-bin calibration curves in the supplement. */
 export function supportingGraphs(rows: readonly RowResult[]) {
   const scored = rows.filter(row => row.status === 'ok' && row.digit && row.abc);
-  const labeled = scored.filter(row => row.label);
+  const labeled = scored.filter(row => row.label && fuseCascade(row.digit, row.abc).finalClass !== 'review');
   const bins = Array<number>(10).fill(0);
   for (const row of scored) bins[Math.min(bins.length - 1, Math.floor(row.digit!.score / 10))]++;
   const maximum = Math.max(...bins, 1);
@@ -181,7 +182,7 @@ export function supportingGraphs(rows: readonly RowResult[]) {
     histogram += label(x, 256, String(i*10), 'middle');
   });
   histogram += label(484, 256, '100', 'middle');
-  const score = figure('intent-scores', 'Intent score distribution', 'Bars show conversation counts by intent score interval.', 510, 271, histogram);
+  const score = figure('method-1-scores', 'Method 1 score distribution', 'Bars show conversation counts by score interval.', 510, 271, histogram);
   if (!labeled.length) return { score };
   const y = labeled.map(row => row.label === 'hot' ? 1 : 0);
   let plot = label(48, 83, 'Observed hot share');
@@ -193,7 +194,7 @@ export function supportingGraphs(rows: readonly RowResult[]) {
   }
   plot += '<path d="M55 314L470 104" stroke="#68737d" stroke-width="2" stroke-dasharray="4 6"/>';
   for (const method of ['m1','m2'] as const) {
-    const scores = labeled.map(r => method === 'm1' ? r.digit!.score / 100 : r.abc!.pHot);
+    const scores = labeled.map(r => method === 'm1' ? r.digit!.classProbs.hot : r.abc!.pHot);
     const points = reliability(scores, y).filter(p => p.count).map(p => [55+415*p.meanProbability, 314-210*p.accuracy]);
     const color = method === 'm1' ? blue : ink;
     plot += `<polyline points="${points.map(p => p.join(',')).join(' ')}" stroke="${color}" fill="none" stroke-width="2"/>`;

@@ -1,3 +1,4 @@
+import { DIGITS, DIGIT_CLASS_RANGE } from '../scoring';
 import { positionBias } from '../positionBias';
 import { CLASSES, type RowResult } from '../types';
 import { fieldLabel } from './help';
@@ -9,20 +10,18 @@ function percent(value: number): string {
 export function methodDetails(row: RowResult): string {
   const { digit, abc, fusion } = row;
   if (!digit || !abc || !fusion) return '';
-  const bar = digit.probs.map((value, digit) =>
-    `<div class="digit-bar">${fieldLabel(`p_digit_${digit}`, String(digit))}
+  const bar = digit.probs.map((value, index) =>
+    `<div class="digit-bar">${fieldLabel(`p_digit_${DIGITS[index]}`, String(DIGITS[index]))}
       <div style="height:${Math.max(2, value * 60)}px"></div>${percent(value)}
     </div>`).join('');
   const item = (field: string, value: string | number) =>
     `<div class="k">${fieldLabel(field)}</div><div>${value}</div>`;
   return `<div class="kv">
     ${item('score', digit.score.toFixed(2))}
-    ${item('expectation', digit.expectation.toFixed(3))}
     ${item('topDigit', digit.topDigit)}
     ${item('probs', `<div class="digit-bars">${bar}</div>`)}
     ${item('digit.classPredicted', digit.classPredicted)}
-    ${item('margin', digit.margin.toFixed(4))}
-    ${item('classProbs', CLASSES.map(name => fieldLabel(name, name) + ' ' + percent(digit.classProbs[name])).join(' · '))}
+    ${item('classProbs', CLASSES.map(name => fieldLabel(name, name + ' (' + DIGIT_CLASS_RANGE[name].join('–') + ')') + ' ' + percent(digit.classProbs[name])).join(' · '))}
     ${item('digit.classRangeMass', percent(digit.classRangeMass))}
     ${row.run ? item('abcOrder', row.run.abcOrder) : ''}
     ${item('pCold', percent(abc.pCold))}
@@ -31,10 +30,10 @@ export function methodDetails(row: RowResult): string {
     ${item('abc.classPredicted', abc.classPredicted)}
     ${item('abc.classRangeMass', percent(abc.classRangeMass))}
     ${item('agree', fusion.agree ? 'Yes' : 'No')}
-    ${item('gap', fusion.gap)}
+    ${item('gap', fusion.gap ?? '—')}
     ${item('step', fusion.step)}
     ${fusion.fusedMass === undefined ? '' : item('fusedMass', percent(fusion.fusedMass))}
-    ${row.run ? item('tau', row.run.fusionParams.tau) + item('w', row.run.fusionParams.w) : ''}
+    ${row.run ? item('w', row.run.fusionParams.w) : ''}
     ${item('finalClass', fusion.finalClass)}
   </div>`;
 }

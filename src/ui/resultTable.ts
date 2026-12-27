@@ -17,7 +17,7 @@ export function mountResultTable(
   // Keep columns stable even when a page has no sampled conversations.
   const bias = rows.some(row => row.biasStatus);
   const fields = [
-    'id', 'excerpt', 'status', 'score', 'digit.classPredicted', 'margin', 'digit.classRangeMass',
+    'id', 'excerpt', 'status', 'score', 'digit.classPredicted', 'cold', 'warm', 'hot',
     'pCold', 'pWarm', 'pHot', 'abc.classPredicted', 'abc.classRangeMass', 'agree', 'gap', 'finalClass', 'step', 'fusedMass',
     'label', 'label2', ...(bias ? ['biasClass', 'biasStatus', 'biasError'] : [])
   ];
@@ -107,6 +107,8 @@ export function mountResultTable(
     activeFilters.textContent = activeCount ? `${activeCount} active filter${activeCount === 1 ? '' : 's'}` : '';
     button('clear').disabled = activeCount === 0;
     const invalidRange = !form.checkValidity() || min > max;
+    // Adding digit probabilities can put an exact percentage just outside an inclusive bound.
+    const scoreTolerance = 1e-12;
     matches = invalidRange ? [] : rows.filter(row => {
       if (status && row.status !== status) return false;
       if (label && (row.label ?? 'none') !== label) return false;
@@ -114,8 +116,8 @@ export function mountResultTable(
       if (agree && (row.status !== 'ok' || row.fusion?.agree !== (agree === 'yes'))) return false;
       if (digit && row.digit?.classPredicted !== digit) return false;
       if (abc && row.abc?.classPredicted !== abc) return false;
-      if (Number.isFinite(min) && (!row.digit || row.digit.score < min)) return false;
-      if (Number.isFinite(max) && (!row.digit || row.digit.score > max)) return false;
+      if (Number.isFinite(min) && (!row.digit || row.digit.score < min - scoreTolerance)) return false;
+      if (Number.isFinite(max) && (!row.digit || row.digit.score > max + scoreTolerance)) return false;
       return !query || row.id.toLowerCase().includes(query) || row.excerpt.toLowerCase().includes(query)
         || row.textAnonymised.toLowerCase().includes(query);
     });
@@ -173,11 +175,10 @@ function renderRows(results: readonly RowResult[], bias: boolean, predictionColu
     return `${start}
       <td class="num">${d.score.toFixed(1)}</td>
       <td>${classTag(d.classPredicted)}</td>
-      <td class="num">${d.margin.toFixed(4)}</td>
-      <td class="num">${(d.classRangeMass * 100).toFixed(1)}%</td>
-      <td class="num">${(a.pCold * 100).toFixed(0)}%</td>
-      <td class="num">${(a.pWarm * 100).toFixed(0)}%</td>
-      <td class="num">${(a.pHot * 100).toFixed(0)}%</td>
+      ${CLASSES.map(c => `<td class="num">${(d.classProbs[c] * 100).toFixed(1)}%</td>`).join('')}
+      <td class="num">${(a.pCold * 100).toFixed(1)}%</td>
+      <td class="num">${(a.pWarm * 100).toFixed(1)}%</td>
+      <td class="num">${(a.pHot * 100).toFixed(1)}%</td>
       <td>${classTag(a.classPredicted)}</td>
       <td class="num">${(a.classRangeMass * 100).toFixed(1)}%</td>
       <td><span class="chip ${f?.agree ? 'agree' : 'disagree'}">${f?.agree ? 'yes' : 'no'}</span></td>

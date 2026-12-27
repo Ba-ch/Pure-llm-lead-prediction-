@@ -2,6 +2,50 @@ import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_SYNONYMS } from '../src/parse';
 import { renderData } from '../src/ui/data';
 import { state } from '../src/ui/state';
+import { renderScoring } from '../src/ui/scoring';
+import { parseConversation } from '../src/parse';
+
+it('keeps inline turns in order without splitting ordinary references to a client', () => {
+  expect(parseConversation('bot: Bonjour user: Merci bot: OK')).toEqual([
+    { role: 'bot', content: 'Bonjour' }, { role: 'user', content: 'Merci' }, { role: 'bot', content: 'OK' }
+  ]);
+  expect(parseConversation('user: Mon numéro client: 123')).toHaveLength(1);
+});
+
+it('validates structured messages and CSV records and keeps empty rows without provider calls', async () => {
+  const original = { ...state };
+  const host = document.createElement('div');
+  const fetch = vi.fn();
+  vi.stubGlobal('fetch', fetch);
+  try {
+    async function load(name: string, body: string) {
+      renderData(host);
+      const file = { name, text: async () => body };
+      const input = host.querySelector<HTMLInputElement>('#d-file')!;
+      Object.defineProperty(input, 'files', { value: [file] });
+      await input.onchange!.call(input, new Event('change'));
+    }
+    await load('turns.jsonl', JSON.stringify({ messages: [
+      { role: 'assistant', content: 'Bonjour' },
+      { role: 'user', content: 'Alice Martin alice@example.test +33 6 12 34 56 78' }
+    ], label: 0 }));
+    host.querySelector<HTMLButtonElement>('#d-load')!.click();
+    expect(state.rows[0]).toMatchObject({ label: 'cold', anonymised: 'bot : Bonjour\nuser : [NAME] [EMAIL] [TEL]' });
+    await load('broken.csv', 'text,label\nHello,cold,extra');
+    expect(host.querySelector('#d-errors')?.textContent).toContain('CSV');
+    expect(state.rows).toHaveLength(0);
+    await load('empty.jsonl', '{"text":""}\n{"text":"bot: user:"}\n{"text":[{"role":"other","content":"bad"}]}');
+    host.querySelector<HTMLButtonElement>('#d-load')!.click();
+    expect(state.rows.every(r => r.inputError)).toBe(true);
+    renderScoring(host);
+    host.querySelector<HTMLButtonElement>('#s-run')!.click();
+    await vi.waitFor(() => expect(state.results.map(row => row.status)).toEqual(['invalid','invalid','invalid']));
+    expect(fetch).not.toHaveBeenCalled();
+  } finally {
+    Object.assign(state, original);
+    vi.unstubAllGlobals();
+  }
+});
 
 describe('human labels in Data', () => {
   it('imports lead labels and allows a user to remap labels in both rater columns', async () => {
