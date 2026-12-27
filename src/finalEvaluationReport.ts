@@ -43,7 +43,7 @@ export function reportNotes(r: FinalEvaluation, group?: RunGroup) {
   const run = group?.rows.find(row => row.run)?.run;
   const versions = new Set(group?.rows.flatMap(row => [row.digitModelVersion, row.abcModelVersion]).filter(Boolean));
   if (versions.size) notes.push(`Model identifiers returned by the provider · ${[...versions].join(', ')}.`);
-  if (run?.scoringVersion) notes.push(`Scoring ${run.scoringVersion} · temperature ${run.temperature} · candidate count ${run.top_logprobs} · order ${run.abcOrder} · bias seed ${run.biasSeed ?? 'unrecorded'}.`);
+  if (run?.scoringVersion) notes.push(`Scoring ${run.scoringVersion} · temperature ${run.temperature} · candidate counts M1 ${run.top_logprobs}, M2 ${run.abcTopLogprobs ?? run.top_logprobs} · order ${run.abcOrder} · bias seed ${run.biasSeed ?? 'unrecorded'}.`);
   if (run?.digitPromptHash && run.abcPromptHash) notes.push(`Prompt fingerprints (SHA-256) · Method 1 ${run.digitPromptHash} · Method 2 ${run.abcPromptHash}.`);
   if (run && run.fusionParams.w !== m.w) {
     notes.push(`The saved scoring weight was ${run.fusionParams.w}. The article analysis replays the fixed evaluation weight above.`);

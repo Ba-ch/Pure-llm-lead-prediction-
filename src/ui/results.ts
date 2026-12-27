@@ -78,7 +78,7 @@ function renderRun(host: HTMLElement, group: RunGroup, peers: RunGroup[]) {
   const $ = <T extends HTMLElement>(id: string) => host.querySelector('#' + id) as T;
   addFormHelp(host, { 'r-include-original': 'includeOriginal' });
   const results = rows.filter(r => r.status === 'ok');
-  const invalid = rows.filter(r => r.status === 'invalid').length;
+  const invalid = rows.filter(r => r.status === 'invalid' || r.status === 'invalid_output').length;
   const count = $<HTMLSpanElement>('r-count');
   count.textContent = `${results.length} scored, ${invalid} invalid, ${rows.length - results.length - invalid} errors`;
 

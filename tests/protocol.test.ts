@@ -9,7 +9,7 @@ import { samplePositions } from '../src/positionBias';
 
 const digits = (weights: number[]) => scoreDigit(weights.map((p, i) => ({
   token: String(i + 1), logprob: Math.log(p)
-})));
+})))!;
 const letters = (...values: number[]) => abcFromLogprobs(values.map((logprob, i) => ({
   token: 'ABC'[i], logprob
 })));
@@ -47,7 +47,7 @@ describe('Scientific protocol examples', () => {
     expect(fuseCascade(digit, letters(-3, -2, 0))).toMatchObject({ gap: 2, finalClass: 'review' });
   });
   it('F. rejects unusable candidates and breaks exact ties toward Method 1', () => {
-    expect(() => digits([0])).toThrow(InvalidConversationError);
+    expect(scoreDigit([{ token: '1', logprob: -Infinity }])).toBeNull();
     expect(() => letters(-Infinity)).toThrow(InvalidConversationError);
     expect(softVote(digits([1]), letters(-Infinity, 0), 0.5)).toMatchObject({ cls: 'cold', mass: 0.5 });
   });

@@ -302,7 +302,10 @@ user: Yes, I called from [PHONE]. I want to buy.
 
 **Method 1 (1-9 scale):**
 - LLM picks a single digit 1-9
-- Probabilities from `top_logprobs` are summed per digit
+- Method 1 requests 20 alternatives and trims surrounding whitespace. It converts single Unicode decimal digits to their ASCII equivalents before scoring. For example, ٣, ３ and 3 all represent digit 3. Only values 1–9 are eligible, and each uses its highest log probability across all forms.
+- If the first choice is invalid, usable alternatives still count. Three consecutive responses without a valid digit lead to `invalid_output` and manual review.
+- The scoring summary counts provider calls, first choices recovered from alternatives and outputs that failed after retries. The browser console records distinct rejected tokens and their Unicode code points. Cache hits require no API calls.
+- To apply the revised filtering to an old run, score the original conversations again. Saved probabilities alone cannot recover the original candidate tokens.
 - A conversation with 35% cold, 45% warm and 20% hot receives class **warm** and score **45**. The strongest single digit can belong to a different range.
 - A high score means a high probability for the predicted class, including cold. Hot detection uses only the sum for digits 7–9.
 - New runs use the 1–9 prompt and a separate Method 1 cache. When you import an older JSON file, the app discards digit 0 and rescales the remaining probabilities to total 100%. Rows with no remaining probability are marked invalid and need a new scoring run.

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { chatCompletion, LlmError, listOllamaModels } from '../src/llm';
+import { digitDiagnostics, digitPrompt, requestDigit } from '../src/digitRequest';
 import type { LlmSettings } from '../src/types';
 
 const settings: LlmSettings = {
@@ -31,6 +32,76 @@ function vertexResult() {
     topCandidates: [{ candidates: topLogprobs.map(({ token, logprob }) => ({ token, logProbability: logprob })) }]
   } }] });
 }
+
+describe('Method 1 requests', () => {
+  const prompt = digitPrompt('Rate the lead.');
+  const choice = (tokens: string[]) => okResponse({ choices: [{ logprobs: { content: [{
+    token: tokens[0], top_logprobs: tokens.map((token, i) => ({ token, logprob: -i }))
+  }] } }] });
+
+  it('keeps valid alternatives under a letter top-1 and logs rejected Unicode code points', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const fake = vi.fn().mockResolvedValueOnce(choice(['A', '٣', '３', ' 5', '5\n', '0', '1']));
+      const stats = digitDiagnostics();
+      const scored = await requestDigit({ ...settings, topLogprobs: 10 }, prompt, 'hello', stats, () => false, fake);
+      expect(scored?.result.classPredicted).toBe('cold');
+      expect(scored?.result.topDigit).toBe(3);
+      expect(scored?.result.classProbs.warm).toBeCloseTo(Math.exp(-2) / (1 + Math.exp(-2) + Math.exp(-5)));
+      expect(fake).toHaveBeenCalledTimes(1);
+      const body = JSON.parse(fake.mock.calls[0][1].body);
+      expect(body).toMatchObject({ max_tokens: 1, logprobs: true, top_logprobs: 20, temperature: 0 });
+      expect(body).not.toHaveProperty('response_format');
+      expect(stats.counts).toEqual({ totalCalls: 1, invalidTop1WithValidDigits: 1, totalFailures: 0 });
+      expect(warn).toHaveBeenCalledTimes(2);
+      expect(warn).toHaveBeenCalledWith('[Method 1] Ignored token', { token: 'A', codePoints: ['U+0041'] });
+      expect(warn).toHaveBeenCalledWith('[Method 1] Ignored token', { token: '0', codePoints: ['U+0030'] });
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it.each(['٣', '３'])('accepts %s as the first choice without warnings or retries', async token => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const fake = vi.fn().mockResolvedValueOnce(choice([token]));
+      const stats = digitDiagnostics();
+      const scored = await requestDigit(settings, prompt, 'test', stats, () => false, fake);
+      expect(scored?.result).toMatchObject({ topDigit: 3, classPredicted: 'cold', score: 100 });
+      expect(stats.counts).toEqual({ totalCalls: 1, invalidTop1WithValidDigits: 0, totalFailures: 0 });
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('retries empty and unusable outputs, then stops on the first usable distribution', async () => {
+    const fake = vi.fn().mockResolvedValueOnce(choice([])).mockResolvedValueOnce(choice(['word']))
+      .mockResolvedValueOnce(choice(['7']));
+    const stats = digitDiagnostics();
+    const scored = await requestDigit(settings, prompt, 'test', stats, () => false, fake);
+    expect(scored?.result.classPredicted).toBe('hot');
+    expect(stats.counts).toEqual({ totalCalls: 3, invalidTop1WithValidDigits: 0, totalFailures: 0 });
+  });
+
+  it.each([vertex, ollama])('ends the $provider prompt with the ASCII rule and requests 20 alternatives', async provider => {
+    const isVertex = provider.provider === 'vertex_gemini';
+    const fake = vi.fn().mockResolvedValueOnce(isVertex ? vertexResult() :
+      okResponse({ response: '5', logprobs: [{ token: '5', top_logprobs: topLogprobs }] }));
+    await requestDigit({ ...provider, topLogprobs: 12 }, prompt, 'hello', digitDiagnostics(), () => false, fake);
+    const body = JSON.parse(fake.mock.calls[0][1].body);
+    if (isVertex) {
+      expect(body.generationConfig).toMatchObject({ temperature: 0, maxOutputTokens: 1, responseLogprobs: true, logprobs: 20 });
+      expect(body.generationConfig).not.toHaveProperty('responseSchema');
+    } else {
+      expect(body).toMatchObject({ options: { temperature: 0, num_predict: 1 }, logprobs: true, top_logprobs: 20 });
+      expect(body).not.toHaveProperty('format');
+    }
+    const content = isVertex ? body.contents[0].parts[0].text : body.prompt;
+    expect(content).toContain('</conversation>\n\nRéponds uniquement par un seul caractère ASCII');
+    expect(content.endsWith('espaces, explication.')).toBe(true);
+  });
+});
 
 describe('chatCompletion', () => {
   it('returns top_logprobs on success', async () => {

@@ -45,8 +45,9 @@ export function renderSettings(host: HTMLElement): void {
             <small id="s-url-hint"></small>
           </div>
           <div>
-            <label for="s-top">Top log probabilities per token</label>
+            <label for="s-top">Top log probabilities for Method 2 and connection tests</label>
             <input id="s-top" type="number" min="${MIN_TOP_LOGPROBS}" max="${MAX_TOP_LOGPROBS}" step="1" required />
+            <small>Method 1 always requests 20 candidates.</small>
             <small>Request 10–20 candidates. Scoring needs at least 10 usable candidates.</small>
           </div>
         </div>

@@ -15,7 +15,7 @@ import { state } from '../src/ui/state';
 
 vi.mock('chart.js', () => ({ Chart: class { static register() {} }, registerables: [] }));
 
-const digit = scoreDigit([{ token: '6', logprob: -1 }]);
+const digit = scoreDigit([{ token: '6', logprob: -1 }])!;
 const abc = abcFromLogprobs([{ token: 'B', logprob: -2 }]);
 const fusionParams = { w: 0.4 };
 const row: RowResult = {

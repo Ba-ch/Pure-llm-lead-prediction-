@@ -4,13 +4,13 @@ import { PROTOCOL } from '../protocol';
 import { samplePositions } from '../positionBias';
 import { MAX_TOP_LOGPROBS } from '../providers';
 /** « Scoring » tab: run both methods, show progress, cache results. */
-import v1Prompt from '../prompts/v1.txt?raw';
+import { digitDiagnostics, digitPrompt, requestDigit } from '../digitRequest';
 import abcPrompt from '../prompts/abc.txt?raw';
 import { chatCompletion, LlmError, validateLlmSettings, type ChatResponse } from '../llm';
 import { cacheGet, cacheKey, cachePut, cacheClear, sha256 } from '../cache';
 import { makeController, runLimited } from '../queue';
 import { DEFAULT_FUSION_PARAMS, FUSION_VALIDATED, fuseCascade } from '../fusion';
-import { abcFromLogprobs, InvalidConversationError, scoreDigit, scoreFromDigits } from '../scoring';
+import { abcFromLogprobs, InvalidConversationError, scoreFromDigits } from '../scoring';
 import type { AbcResult, DigitResult, RowResult, ScoringRunDetails } from '../types';
 import { downloadBlob } from '../csv';
 import { downloadDictionary, downloadResultsCsv, exportResultsJson, importResultsJson } from '../resultExport';
@@ -133,7 +133,7 @@ export function renderScoring(host: HTMLElement): void {
     if (!f) return;
     try {
       rememberResults(importResultsJson(await f.text(), f.name));
-      const invalid = state.results.filter(row => row.status === 'invalid').length;
+      const invalid = state.results.filter(row => row.status === 'invalid' || row.status === 'invalid_output').length;
       status.textContent = `${state.results.length} results imported. Method 1 and fusion were recalculated using saved probabilities for digits 1–9.` +
         (invalid ? ` Invalid rows: ${invalid}. See Results for details.` : '');
       showDetails();
@@ -199,7 +199,8 @@ export function renderScoring(host: HTMLElement): void {
     status.innerHTML = '';
     rowLimit.disabled = true;
     bar.style.width = '0%'; txt.textContent = `0 / ${total}`;
-    const promptDigit = state.customSystem ?? v1Prompt;
+    const promptDigit = digitPrompt(state.customSystem);
+    const diagnostics = digitDiagnostics();
     const order = state.invertAbc ? 'cba' : 'abc';
     const opposite = order === 'abc' ? 'cba' : 'abc';
     const prompts = { abc: abcPrompt, cba: buildAbcPrompt(abcPrompt, 'cba') };
@@ -217,7 +218,8 @@ export function renderScoring(host: HTMLElement): void {
       provider: settings.provider ?? 'openai',
       model: settings.model,
       fusionParams: { ...DEFAULT_FUSION_PARAMS }, fusionValidated: FUSION_VALIDATED,
-      abcOrder: order, rowsToScore: total, N, top_logprobs: settings.topLogprobs ?? MAX_TOP_LOGPROBS,
+      abcOrder: order, rowsToScore: total, N, top_logprobs: MAX_TOP_LOGPROBS,
+      abcTopLogprobs: settings.topLogprobs ?? MAX_TOP_LOGPROBS,
       logprobs: true, max_tokens: 1,
       temperature: 0
     };
@@ -250,13 +252,18 @@ export function renderScoring(host: HTMLElement): void {
           row.digitModelVersion = cached.version;
           return;
         }
-        const response = await request(promptDigit);
-        row.digitModelVersion = modelVersion(response);
-        row.digit = scoreDigit(response.topLogprobs);
+        const prediction = await requestDigit(settings, promptDigit, row.textAnonymised, diagnostics, () => !!ctrl?.cancelled());
+        if (!prediction) {
+          row.status = 'invalid_output';
+          row.error = ['Method 1 — invalid_output: no digit 1–9 with a usable log probability after 3 attempts. Manual review required.', row.error].filter(Boolean).join(' ');
+          return;
+        }
+        row.digitModelVersion = modelVersion(prediction.response);
+        row.digit = prediction.result;
         await cachePut(key, { result: row.digit, version: row.digitModelVersion });
       }
       async function letters(letterOrder: 'abc' | 'cba') {
-        const key = await cacheKey({ ...common, method: 'abc', promptVersion: hashes[letterOrder], order: letterOrder });
+        const key = await cacheKey({ ...common, topLogprobs: run.abcTopLogprobs, method: 'abc', promptVersion: hashes[letterOrder], order: letterOrder });
         const cached = await cacheGet<{ result: AbcResult; version?: string }>(key);
         if (cached) return cached;
         const response = await request(prompts[letterOrder]);
@@ -270,7 +277,7 @@ export function renderScoring(host: HTMLElement): void {
           try {
             await execute();
           } catch (error) {
-            if (row.status !== 'error') row.status = failureStatus(error);
+            if (row.status !== 'error' && row.status !== 'invalid_output') row.status = failureStatus(error);
             row.error = [row.error, `${method} — ${(error as Error).message}`].filter(Boolean).join(' ');
           } finally {
             if (++finished === 2) done++;
@@ -313,11 +320,14 @@ export function renderScoring(host: HTMLElement): void {
       }
       row.fusion = fuseCascade(row.digit, row.abc, run.fusionParams);
     }
+    const { totalCalls, invalidTop1WithValidDigits, totalFailures } = diagnostics.counts;
+    console.info('[Method 1] Run totals', diagnostics.counts);
     rememberResults(results);
-    const invalid = state.results.filter(row => row.status === 'invalid').length;
+    const invalid = state.results.filter(row => row.status === 'invalid' || row.status === 'invalid_output').length;
     const errors = state.results.filter(row => row.status === 'error').length;
     status.innerHTML = `<div class="status ${invalid || errors ? 'warn' : 'ok'}">
       ${state.results.length - invalid - errors} scored, ${invalid} invalid, ${errors} errors.
+      <br>Method 1 · ${totalCalls} API calls · ${invalidTop1WithValidDigits} non-digit first choices with usable digits · ${totalFailures} failed after retries.
     </div>`;
     runB.disabled = false; cancelB.disabled = true;
     rowLimit.disabled = false;

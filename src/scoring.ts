@@ -2,7 +2,28 @@ import { CLASSES, type AbcResult, type ClassName, type DigitResult, type TopLogp
 
 /** Array order for Method 1 probabilities in memory and JSON. */
 export const DIGITS = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
-const digitAlphabet = DIGITS.join('');
+const digitTokens = DIGITS.map(String);
+
+const decimalDigit = /^\p{Decimal_Number}$/u;
+
+/** Map one Unicode decimal digit to its ASCII value before filtering or deduplication. */
+function normalizeDigitToken(token: string): string {
+  const trimmed = token.trim();
+  if (!decimalDigit.test(trimmed)) return '';
+  const code = trimmed.codePointAt(0)!;
+  if (code <= 0x39) return trimmed;
+
+  // Decimal sets run from zero to nine. Some sets (like mathematical digits)
+  // are adjacent, so take the offset modulo ten.
+  let start = code;
+  while (decimalDigit.test(String.fromCodePoint(start - 1))) start--;
+  return String((code - start) % 10);
+}
+
+/** Scoring and diagnostics must agree about which tokens represent 1–9. */
+export function digitIndex(token: string): number {
+  return digitTokens.indexOf(normalizeDigitToken(token));
+}
 
 /** Fixed digit ranges for Method 1 class range probability mass. */
 export const DIGIT_CLASS_RANGE: Record<ClassName, [number, number]> = {
@@ -25,32 +46,39 @@ export function classify(classProbs: Readonly<Record<ClassName, number>>): Class
 
 export class InvalidConversationError extends Error {}
 
-/** Shift by the largest retained log probability to avoid underflow. Missing tokens keep zero mass. */
-function renormalizedProbabilities(top: readonly TopLogprob[], alphabet: string): number[] {
+/** Shared stable softmax. An absent token contributes zero. */
+function renormalizedProbabilities(entries: readonly TopLogprob[], alphabet: 'digits' | 'ABC'): number[] | null {
+  const size = alphabet === 'digits' ? DIGITS.length : 3;
   const retained: { index: number; logprob: number }[] = [];
-  let largest = -Infinity;
-  for (const candidate of top) {
+  const best = new Array<number>(size).fill(-Infinity);
+  for (const candidate of entries) {
     if (typeof candidate?.token !== 'string' || !Number.isFinite(candidate.logprob)) continue;
-    const token = candidate.token.trim();
-    if (token.length !== 1) continue;
-    const index = alphabet.indexOf(token);
-    if (index < 0) continue;
-    retained.push({ index, logprob: candidate.logprob });
-    largest = Math.max(largest, candidate.logprob);
+    const { token, logprob } = candidate;
+    if (alphabet === 'digits') {
+      const index = digitIndex(token);
+      if (index >= 0) best[index] = Math.max(best[index], logprob);
+    } else {
+      // Method 2 continues to sum distinct spellings of the same letter.
+      const index = ['A', 'B', 'C'].indexOf(token.trim());
+      if (index >= 0) retained.push({ index, logprob });
+    }
   }
-  if (!retained.length) {
-    const missing = alphabet === 'ABC' ? 'no letter A/B/C' : 'no digit 1–9';
-    throw new InvalidConversationError(`Conversation is invalid because top_logprobs returned ${missing} with a usable log probability.`);
+  if (alphabet === 'digits') {
+    best.forEach((logprob, index) => {
+      if (Number.isFinite(logprob)) retained.push({ index, logprob });
+    });
   }
-  const weights = new Array<number>(alphabet.length).fill(0);
+  if (!retained.length) return null;
+  const largest = Math.max(...retained.map(entry => entry.logprob));
+  const weights = new Array<number>(size).fill(0);
   for (const { index, logprob } of retained) weights[index] += Math.exp(logprob - largest);
   const total = weights.reduce((sum, value) => sum + value, 0);
   return weights.map(value => value / total);
 }
 
-/** Renormalized probability of each digit, combining repeated tokens. */
-export function extractDigitDistribution(top: readonly TopLogprob[]): number[] {
-  return renormalizedProbabilities(top, digitAlphabet);
+/** Keep the highest logprob per normalized digit. No usable digit means no distribution. */
+export function extractDigitDistribution(top: readonly TopLogprob[]): number[] | null {
+  return renormalizedProbabilities(top, 'digits');
 }
 
 /** Sum all digits in each fixed range. The score is the winning range's percentage. */
@@ -71,8 +99,9 @@ export function scoreFromDigits(probs: readonly number[]): DigitResult {
   return { score: 100 * classRangeMass, topDigit, probs: probs.slice(), classPredicted, classProbs, classRangeMass };
 }
 
-export function scoreDigit(top: readonly TopLogprob[]): DigitResult {
-  return scoreFromDigits(extractDigitDistribution(top));
+export function scoreDigit(top: readonly TopLogprob[]): DigitResult | null {
+  const probs = extractDigitDistribution(top);
+  return probs && scoreFromDigits(probs);
 }
 
 /** Renormalized probability of each letter before mapping to classes. */
@@ -81,7 +110,9 @@ export function extractAbcDistribution(
   order: 'abc' | 'cba' = 'abc'
 ): { pA: number; pB: number; pC: number } {
   void order; // Letter probabilities are independent of the class mapping.
-  const [pA, pB, pC] = renormalizedProbabilities(top, 'ABC');
+  const probs = renormalizedProbabilities(top, 'ABC');
+  if (!probs) throw new InvalidConversationError('Conversation is invalid because top_logprobs returned no letter A/B/C with a usable log probability.');
+  const [pA, pB, pC] = probs;
   return { pA, pB, pC };
 }
 

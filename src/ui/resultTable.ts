@@ -33,7 +33,7 @@ export function mountResultTable(
         <label for="r-search">Search results</label>
         <input id="r-search" type="search" placeholder="Row ID or conversation text" />
       </div>
-      ${selectFilter('r-status', 'Status', '<option value="ok">Scored</option><option value="invalid">Invalid</option><option value="error">Error</option>')}
+      ${selectFilter('r-status', 'Status', '<option value="ok">Scored</option><option value="invalid">Invalid</option><option value="invalid_output">Invalid output</option><option value="error">Error</option>')}
       ${selectFilter('r-final', 'Final class', classOptions + '<option value="review">Review</option>')}
       ${selectFilter('r-label', 'Human label', classOptions + '<option value="none">Unlabeled</option>')}
       ${selectFilter('r-agree', 'Methods', '<option value="yes">Agree</option><option value="no">Disagree</option>')}

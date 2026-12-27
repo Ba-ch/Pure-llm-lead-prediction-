@@ -4,7 +4,7 @@ import { __setFakeDbForTests } from '../src/cache';
 import { DEFAULT_FUSION_PARAMS } from '../src/fusion';
 import { positionBias, samplePositions } from '../src/positionBias';
 import { downloadBlob } from '../src/csv';
-import { exportResultsCsv, exportResultsJson } from '../src/resultExport';
+import { exportResultsCsv, exportResultsJson, importResultsJson } from '../src/resultExport';
 import type { RowResult } from '../src/types';
 import { renderResults } from '../src/ui/results';
 import { refreshScoringRows, renderScoring } from '../src/ui/scoring';
@@ -76,7 +76,11 @@ describe('detailed scoring results', () => {
     expect(first).not.toHaveProperty('fusion_rule');
     expect(state.results[0].run?.fusionParams).toEqual(DEFAULT_FUSION_PARAMS);
     expect(host.querySelector('#s-fusion')).toBeNull();
-    expect(fetch.mock.calls[0][1].body).toContain('un seul chiffre de 1 à 9');
+    const requestBody = JSON.parse(fetch.mock.calls[0][1].body);
+    const rule = 'Réponds uniquement par un seul caractère ASCII parmi : 1 2 3 4 5 6 7 8 9.\nInterdit : chiffres arabes-indiens, chiffres pleine largeur, lettres, mots, ponctuation, espaces, explication.';
+    expect(requestBody.messages[0].content.endsWith(rule)).toBe(true);
+    expect(requestBody.messages[1].content).toBe(`<conversation>\n${scoredText}\n</conversation>\n\n${rule}`);
+    expect(requestBody).not.toHaveProperty('response_format');
     expect(host.querySelectorAll('.digit-bar')).toHaveLength(9);
     expect(first).not.toHaveProperty('p_digit_0');
     expect(Object.keys(first).filter(k => k.startsWith('p_digit_'))).toEqual(
@@ -103,6 +107,7 @@ describe('detailed scoring results', () => {
     host.querySelector<HTMLButtonElement>('#s-run')!.click();
     await vi.waitFor(() => expect(state.results[0]?.digit).toEqual(firstScore));
     expect(fetch).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('#s-status')?.textContent).toContain('0 API calls');
   });
 
   it('scores only the requested first rows and keeps the rest loaded for the next run', async () => {
@@ -159,7 +164,7 @@ describe('detailed scoring results', () => {
     __setFakeDbForTests({
       get: async () => undefined, put: async () => {}, clear: async () => {}
     });
-    const responses = ['X', 'B', 'B', '3', 'X', '7', 'C', 'A', '8', 'C', 'X'];
+    const responses = ['٠', '０', 'word', 'B', 'B', '3', 'X', '٧', 'C', 'A', '８', 'C', 'X'];
     const fetch = vi.fn(async () => {
       const token = responses.shift();
       const top_logprobs = Array.from({ length: 10 }, (_, i) => ({ token: i ? 'unused' + i : token, logprob: -i }));
@@ -176,20 +181,28 @@ describe('detailed scoring results', () => {
     host.querySelector<HTMLInputElement>('#s-bias-n')!.value = '4';
     host.querySelector<HTMLButtonElement>('#s-run')!.click();
     await vi.waitFor(() => expect(state.results).toHaveLength(4));
-    expect(state.results.map(r => r.status)).toEqual(['invalid', 'invalid', 'ok', 'ok']);
+    expect(state.results.map(r => r.status)).toEqual(['invalid_output', 'invalid', 'ok', 'ok']);
     expect(state.results[0].abc?.classPredicted).toBe('warm');
+    expect(host.querySelector('#s-status')?.textContent).toContain('6 API calls');
+    expect(host.querySelector('#s-status')?.textContent).toContain('1 failed after retries');
+    expect(host.querySelector('#s-status')?.textContent).toContain('2 scored, 2 invalid, 0 errors');
+    expect(importResultsJson(exportResultsJson(state.results, false))[0]).toMatchObject({
+      status: 'invalid_output', fusion: { step: 'missing', gap: null, finalClass: 'review' }
+    });
     expect(state.results[0].error).toMatch(/invalid.*no digit/);
     expect(state.results[0].fusion).toMatchObject({ step: 'missing', finalClass: 'review' });
     expect(state.results[1].fusion).toMatchObject({ step: 'missing', gap: null, finalClass: 'review' });
     expect(state.results[1].error).toMatch(/invalid.*no letter A\/B\/C/);
+    expect(state.results[2].digit?.topDigit).toBe(7);
+    expect(state.results[3].digit?.topDigit).toBe(8);
     expect(state.results[2].biasClass).toBe('hot');
     expect(state.results[3].biasStatus).toBe('invalid');
     expect(positionBias(state.results)).toEqual({ sampleCount: 4, pairCount: 2, agreementRate: 1, kappaQuadratic: 1 });
-    expect(readCsv(exportResultsCsv(state.results)).map(r => r.status)).toEqual(['invalid', 'invalid', 'ok', 'ok']);
+    expect(readCsv(exportResultsCsv(state.results)).map(r => r.status)).toEqual(['invalid_output', 'invalid', 'ok', 'ok']);
     const requests = vi.mocked(globalThis.fetch).mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
     for (const body of requests) expect(body).toMatchObject({ temperature: 0, max_tokens: 1, logprobs: true, top_logprobs: 20 });
-    expect(requests[6].messages[0].content).toMatch(/A = cold[^]*B = warm[^]*C = hot/);
-    expect(requests[7].messages[0].content).toMatch(/A = hot[^]*B = warm[^]*C = cold/);
+    expect(requests[8].messages[0].content).toMatch(/A = cold[^]*B = warm[^]*C = hot/);
+    expect(requests[9].messages[0].content).toMatch(/A = hot[^]*B = warm[^]*C = cold/);
     expect(host.querySelector('#s-bias')?.textContent).toContain('100.0%');
   });
 

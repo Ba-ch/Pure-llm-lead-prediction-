@@ -9,7 +9,7 @@ import { selectParams } from '../src/selection';
 import type { AbcResult, ClassName, DigitResult, RowResult } from '../src/types';
 
 const params = { w: 0.4 };
-const digit = (token: string) => scoreDigit([{ token, logprob: 0 }]);
+const digit = (token: string) => scoreDigit([{ token, logprob: 0 }])!;
 const abc = (token: string) => abcFromLogprobs([{ token, logprob: 0 }]);
 const cold = digit('1'), warm = digit('5'), hot = digit('9');
 const a = abc('A'), b = abc('B'), c = abc('C');

@@ -209,27 +209,19 @@ Each method requests one token at temperature zero and enables log probabilities
 
 #### Step 1: Token Extraction and Normalization
 
-From `top_logprobs`, extract all tokens that are **single digit characters**: $D = \{d : d \in \{0,1,\ldots,9\}, d \in \text{tokens}\}$.
+Method 1 requests 20 candidates for one generated token at temperature zero. Trim surrounding whitespace and map each single Unicode decimal digit to its ASCII equivalent. For example, `٣`, `３` and `3` all map to `3`. Exclude zero in every script, other symbols, multi-character strings and non-finite log probabilities. Keep the highest log probability for each normalized value from 1 through 9.
 
-For each digit $d$, the log-probability is:
-$$\log p_d = \text{logprobs}[d]$$
+#### Step 2 · Renormalization over digits
 
-**Whitespace handling**: Normalize tokens by stripping leading/trailing whitespace. Treat "7" and " 7" as the same token; add their probabilities:
-$$\log p_7 = \log\left(\sum_{t \in \{" 7", "7"\}} e^{\text{logprobs}[t]}\right)$$
+Let $D$ be the retained digits and $m$ the largest retained log probability. Missing digits have probability zero. For each retained digit, compute
 
-Using the **log-sum-exp trick** to avoid numerical overflow:
-$$\log p_7 = \log p_7^{\text{base}} + \log\left(1 + e^{\log p_7^{\text{alt}} - \log p_7^{\text{base}}}\right)$$
+$$p(d) = \frac{\exp(l_d-m)}{\sum_{j\in D}\exp(l_j-m)}.$$
 
-#### Step 2: Renormalization Over Digits
-
-Renormalize probabilities over the set of extracted digits:
-$$\tilde{p}_d = \frac{e^{\log p_d}}{\sum_{d' \in D} e^{\log p_{d'}}}$$
-
-This ensures $\sum_{d=1}^{9} \tilde{p}_d = 1$ (or $\sum_{d \in D} \tilde{p}_d = 1$ if not all digits are present).
+An unusable first choice still permits scoring when a valid alternative appears. If $D$ is empty, the scorer returns `null` and the caller retries at most twice. After three unusable responses, the row receives `invalid_output` and goes to manual review without a class.
 
 #### Step 3 · Class probabilities
 
-Sum the renormalized probabilities for 1–3, 4–6 and 7–9 respectively. Missing digits contribute zero. If all digits are missing the conversation is invalid.
+Sum the renormalized probabilities for 1–3, 4–6 and 7–9 respectively.
 
 #### Step 4 · Score
 
@@ -536,8 +528,9 @@ All tests run without network (mocked fetch); deterministic assertions with know
 
 | Edge Case | Handling |
 |-----------|----------|
-| No usable digit or A/B/C | Mark the conversation invalid and continue processing other rows |
-| Missing whitespace variants of tokens | Log-sum-exp to combine probabilities |
+| No usable digit | Retry twice, then set `invalid_output` and request review |
+| No usable A/B/C | Mark the conversation invalid and continue processing other rows |
+| Repeated digit with whitespace variants | Retain its highest log probability |
 | All-uniform distribution | Method 1 assigns 0.4, 0.3, 0.3 to the fixed ranges. Method 2 gives each class one third. |
 | Single label class | Metrics may be NaN; handled gracefully |
 | Tie in argmax | Use first occurrence (deterministic) |

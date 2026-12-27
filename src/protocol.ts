@@ -9,5 +9,5 @@ export const PROTOCOL = Object.freeze({
   alpha: 0.05,
   sensitivityWeights: [0.3, 0.4, 0.5, 0.6, 0.7] as const,
   tieTolerance: 1e-12,
-  scoringVersion: 'digits-1-9-range-sums-v1'
+  scoringVersion: 'unicode-decimal-1-9-max-logprob-v3'
 });

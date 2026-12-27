@@ -21,7 +21,7 @@ export function groupRuns(sets: readonly (readonly RowResult[])[]) {
       const dataset = run?.dataset || `Unnamed dataset · run ${index + 1}`;
       const provider = run?.provider ?? 'Unknown provider';
       const model = run?.model ?? 'Unknown model';
-      const key = JSON.stringify([dataset, provider, model, run?.fusionParams, run?.abcOrder, run?.digitPromptHash, run?.abcPromptHash, run?.scoringVersion, run?.top_logprobs]);
+      const key = JSON.stringify([dataset, provider, model, run?.fusionParams, run?.abcOrder, run?.digitPromptHash, run?.abcPromptHash, run?.scoringVersion, run?.top_logprobs, run?.abcTopLogprobs]);
       const group: RunGroup = groups.get(key) ?? { dataset, provider, model, rows: [] };
       group.rows.push(row);
       groups.set(key, group);

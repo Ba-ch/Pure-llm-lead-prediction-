@@ -92,7 +92,7 @@ export function validateLlmSettings(settings: LlmSettings): void {
   if (!settings.apiKey) throw new LlmError('Enter your OpenAI API key in Settings.', 'auth');
 }
 
-type RequestOptions = { maxTokens?: number; temperature?: number; retries?: number };
+type RequestOptions = { maxTokens?: number; temperature?: number; retries?: number; allowPartialLogprobs?: boolean };
 type TokenCandidate = { token?: unknown; logprob?: unknown; logProbability?: unknown };
 type TokenPosition = { token?: string; top_logprobs?: TokenCandidate[] };
 
@@ -290,7 +290,7 @@ export async function chatCompletion(
   const count = settings.topLogprobs ?? MAX_TOP_LOGPROBS;
   const adapter = { openai: openAICompletion, vertex_gemini: vertexCompletion, ollama: ollamaCompletion }[provider];
   const { candidates, content, token, finishReason, raw } = await adapter(settings, baseUrl, messages, count, opts, fetchFn);
-  if (candidates.length < MIN_TOP_LOGPROBS) {
+  if (!opts.allowPartialLogprobs && candidates.length < MIN_TOP_LOGPROBS) {
     const returned = candidates.length ? `only ${candidates.length} usable candidates` : 'no usable top_logprobs';
     const budget = /^(length|max_tokens)$/i.test(finishReason ?? '') && !content
       ? ' The model reached its token limit before returning a visible answer.' : '';

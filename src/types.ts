@@ -73,12 +73,13 @@ export interface ScoringRunDetails {
   rowsToScore?: number; // Earlier exports did not record the requested row count.
   N: number;
   top_logprobs: number;
+  abcTopLogprobs?: number;
   temperature: number;
   max_tokens: number;
   logprobs: boolean;
 }
 
-export type ResultStatus = 'ok' | 'invalid' | 'error';
+export type ResultStatus = 'ok' | 'invalid' | 'invalid_output' | 'error';
 
 export interface RowResult {
   status: ResultStatus;

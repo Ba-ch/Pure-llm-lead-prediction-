@@ -68,6 +68,7 @@ export function exportResultsCsv(results: readonly RowResult[], options?: { incl
       abcModelVersion: spreadsheetText(r.abcModelVersion),
       abc_order: run?.abcOrder,
       top_logprobs: run?.top_logprobs,
+      abcTopLogprobs: run?.abcTopLogprobs ?? run?.top_logprobs,
       logprobs: run?.logprobs,
       max_tokens: run?.max_tokens,
       temperature: run?.temperature,
@@ -104,8 +105,9 @@ export function importResultsJson(text: string, sourceName?: string): RowResult[
     if (!row || typeof row.id !== 'string') throw fail();
     const { digit, abc, run, label, label2, biasClass, biasStatus } = row;
     const status = row.status ?? (row.error ? 'error' : 'ok');
-    const statuses = ['ok', 'invalid', 'error'];
+    const statuses = ['ok', 'invalid', 'invalid_output', 'error'];
     if (!statuses.includes(status) || (biasStatus !== undefined && !statuses.includes(biasStatus)) ||
+        (status === 'invalid_output' && digit) ||
         (status === 'ok' && (!digit || !abc || row.error)) ||
         [label, label2, biasClass].some(value => value != null && !CLASSES.includes(value)) ||
         [row.textAnonymised, row.textOriginal, row.excerpt, row.error, row.biasError, row.digitModelVersion, row.abcModelVersion,
@@ -123,6 +125,7 @@ export function importResultsJson(text: string, sourceName?: string): RowResult[
       if (rowsToScore !== undefined && (!Number.isSafeInteger(rowsToScore) || rowsToScore < 1)) throw fail();
       if (!['abc', 'cba'].includes(abcOrder) || typeof model !== 'string' ||
           !['openai', 'vertex_gemini', 'ollama'].includes(provider)) throw fail();
+      if (run.abcTopLogprobs !== undefined && (!Number.isInteger(run.abcTopLogprobs) || run.abcTopLogprobs < 10 || run.abcTopLogprobs > 20)) throw fail();
       if (run.biasSeed !== undefined && !Number.isSafeInteger(run.biasSeed)) throw fail();
       result.run = {
         scoringVersion: run.scoringVersion, biasSeed: run.biasSeed,
@@ -131,7 +134,7 @@ export function importResultsJson(text: string, sourceName?: string): RowResult[
         model, provider, abcOrder,
         fusionParams: fusionParams ? { w: fusionParams.w } : { ...DEFAULT_FUSION_PARAMS },
         fusionValidated: typeof run.fusionValidated === 'boolean' ? run.fusionValidated : undefined,
-        rowsToScore, N, temperature, max_tokens, logprobs, top_logprobs
+        rowsToScore, N, temperature, max_tokens, logprobs, top_logprobs, abcTopLogprobs: run.abcTopLogprobs
       };
     }
 
@@ -160,7 +163,7 @@ export function importResultsJson(text: string, sourceName?: string): RowResult[
       result.abc = abcFromProbabilities(pCold, pWarm, pHot);
     }
     // Replaying the fixed cascade also upgrades historical rows that have no step.
-    if (result.status === 'ok' || (row.fusion && result.status === status)) {
+    if (result.status === 'ok' || result.status === 'invalid_output' || (row.fusion && result.status === status)) {
       result.fusion = fuseCascade(result.digit, result.abc, result.run?.fusionParams);
     }
     return result;
