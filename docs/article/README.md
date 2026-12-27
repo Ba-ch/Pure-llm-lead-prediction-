@@ -39,7 +39,7 @@ All ten scenarios in [the acceptance suite](../../tests/article.test.ts) passed.
 | Ablation equivalence | Identical vectors are detected and distinct vectors are kept separate | Pass |
 | Majority above and below | The imbalance note appears only for higher baseline accuracy | Pass |
 | Missing auxiliary data | Empty reviewer, position-bias and undersized sensitivity analyses are hidden | Pass |
-| Multiple datasets and providers | The selector isolates datasets and the comparison aligns eligible IDs | Pass |
+| Multiple datasets and providers | Results opens the latest run and compares eligible IDs within its dataset | Pass |
 
 ## Stored-run regression and screenshots
 

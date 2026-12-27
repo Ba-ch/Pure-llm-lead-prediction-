@@ -21,8 +21,6 @@ const letterMass = field('Class range probability mass (Method 2)', 'Renormalize
 export const FIELD_HELP: Record<string, FieldHelp> = {
   connection: field('Saved connection', 'Select a saved model and endpoint to use for scoring.'),
   dataset: field('Dataset', 'The input file for this run. Only one dataset is evaluated at a time.'),
-  reportProvider: field('Provider', 'Select one provider within the current dataset.'),
-  reportRun: field('Model and run', 'Choose a scoring run. Repeated runs remain separate.'),
   provider: field('Provider', 'The service that receives the conversation and returns token probabilities.', 'openai, vertex_gemini, ollama'),
   baseUrl: field('Base URL', 'The web address of the service that runs your model.', 'HTTP or HTTPS', 'http://localhost:11434'),
   model: field('Model name', 'The exact model name or tag recognized by the provider.', '', 'gemma3:4b'),

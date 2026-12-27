@@ -12,36 +12,17 @@ import { state } from './state';
 export function renderResults(host: HTMLElement): void {
   const sets = state.resultSets.includes(state.results) ? state.resultSets : [state.results];
   const groups = groupRuns(sets);
-  if (!groups.length) {
+  const current = groups.at(-1);
+  if (!current) {
     host.innerHTML = '<section class="tab" data-tab="results"><h2>Results</h2><p>Run scoring or import a scoring export first.</p></section>';
     return;
   }
   host.innerHTML = `<section class="tab" data-tab="results">
     <h2>Results</h2>
-    <div class="article-selectors">
-      <label>Dataset<select id="report-dataset" data-help-key="dataset"></select></label>
-      <label>Provider<select id="report-provider" data-help-key="reportProvider"></select></label>
-      <label>Model and run<select id="report-run" data-help-key="reportRun"></select></label>
-    </div>
     <div id="report-content"></div>
   </section>`;
-  const selector = (id: string) => host.querySelector<HTMLSelectElement>('#report-' + id)!;
-  const dataset = selector('dataset'), provider = selector('provider'), run = selector('run');
-  function choose(current: RunGroup) {
-    const sameDataset = groups.filter(g => g.dataset === current.dataset);
-    const sameProvider = sameDataset.filter(g => g.provider === current.provider);
-    dataset.replaceChildren(...[...new Set(groups.map(g => g.dataset))].map(name => new Option(name, name)));
-    provider.replaceChildren(...[...new Set(sameDataset.map(g => g.provider))].map(name => new Option(name, name)));
-    run.replaceChildren(...sameProvider.map(g => new Option(g.model + ' · ' + (sameDataset.indexOf(g) + 1), String(groups.indexOf(g)))));
-    dataset.value = current.dataset;
-    provider.value = current.provider;
-    run.value = String(groups.indexOf(current));
-    renderRun(host.querySelector<HTMLElement>('#report-content')!, current, sameDataset);
-  }
-  dataset.onchange = () => choose(groups.filter(g => g.dataset === dataset.value).at(-1)!);
-  provider.onchange = () => choose(groups.filter(g => g.dataset === dataset.value && g.provider === provider.value).at(-1)!);
-  run.onchange = () => choose(groups[Number(run.value)]);
-  choose(groups.at(-1)!);
+  const peers = groups.filter(group => group.dataset === current.dataset);
+  renderRun(host.querySelector<HTMLElement>('#report-content')!, current, peers);
 }
 
 function renderRun(host: HTMLElement, group: RunGroup, peers: RunGroup[]) {

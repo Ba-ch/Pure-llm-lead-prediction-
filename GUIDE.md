@@ -614,9 +614,9 @@ The deployed app URL will be:
 
 ## Article results
 
-Open **Results** after scoring or importing results in **Scoring**. Dataset, provider and model selectors switch between separate runs in this browser session. New runs record the source filename. For older exports the import filename identifies the dataset when available. Refreshing the app clears the session history, so save scoring exports for later use.
+Open **Results** after scoring or importing results in **Scoring**. The page shows the latest run. To view an earlier run, import its saved JSON file again. New runs record the source filename. For older exports the import filename identifies the dataset when available. Refreshing the app clears the session history, so save scoring exports for later use.
 
-**Conversation results** opens first, directly below the run selectors. Search, filter, page through transcripts or download individual results. Collapse the table to reach **Main results**. Table filters do not change the article sample.
+**Conversation results** opens directly below the Results heading. Search, filter, page through transcripts or download individual results. Collapse the table to reach **Main results**. Table filters do not change the article sample.
 
 **Main results** shows counts, shared performance, paired comparisons, confusion matrix, per-class quality, cascade decisions, changed conversations and error distances. The **Row-normalized** toggle also applies to the two matrices in **Supporting analyses** and to manuscript downloads.
 

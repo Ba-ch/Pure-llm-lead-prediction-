@@ -150,17 +150,17 @@ describe('Article scenarios', () => {
     expect(find('position-bias')).toBeNull();
     expect(sensitivitySummary({...result, sensitivity: result.sensitivity.slice(0,1)})).toEqual([]);
   });
-  it('10. selectors isolate datasets and providers and compare only shared labeled IDs', () => {
+  it('10. shows the latest run directly and compares only shared labeled IDs from its dataset', () => {
     const other = full(6).map(r => ({...r, run:{...r.run!, dataset:'Another file'}}));
     const second = full(2).map(r => ({...r, run:{...r.run!, provider:'ollama' as const}}));
     const { host, context, result } = scenario(full(4), [other,second]);
     expect(result.metadata.n).toBe(4);
     expect(providerComparison(context.peers, context.group).map(v => v.n)).toEqual([2,2]);
-    const dataset = host.querySelector<HTMLSelectElement>('#report-dataset')!;
-    dataset.value = 'Another file';
-    dataset.dispatchEvent(new Event('change'));
-    expect(host.querySelector('[data-table="providers"]')).toBeNull();
-    expect(host.querySelector('.article-totals strong')?.textContent).toBe('6');
+    expect(host.querySelector('#report-dataset, #report-provider, #report-run, .article-selectors')).toBeNull();
+    expect(host.querySelector('.article-totals strong')?.textContent).toBe('4');
+    expect(host.querySelectorAll('#r-table tbody tr')).toHaveLength(4);
+    expect(host.querySelector('[data-table="providers"]')).not.toBeNull();
+    expect(host.querySelector('#r-toggle-filters')).not.toBeNull();
     expect(fileName(context.group, 4, 'overall','csv')).toContain('_openai_overall_n4.csv');
   });
 });

@@ -183,9 +183,7 @@ pre { background: var(--panel-2); padding: 10px; border-radius: 6px; overflow-x:
 
 
 /* Publication tables and figures */
-.article-selectors, .article-totals { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr)); }
-.article-selectors label { display: grid; gap: 6px; min-width: 0; }
-.article-selectors select { min-width: 0; width: 100%; }
+.article-totals { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr)); }
 #r-final-eval { margin: 18px 0; }
 #r-final-eval .article-identity { color: var(--text); font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
 .article-totals > div, .article-table, .article-fold { padding: 16px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; }
