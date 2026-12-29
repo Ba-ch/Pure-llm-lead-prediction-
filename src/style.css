@@ -65,6 +65,17 @@ textarea { resize: vertical; min-height: 60px; }
 input[type=file] { color: var(--muted); font-size: 12px; }
 input[type=checkbox] { accent-color: var(--accent); }
 .checkbox-label { display: flex; align-items: center; gap: 6px; margin: 0 0 10px; }
+#d-mode:not([hidden]) { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 16px; }
+#d-mode label {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px; cursor: pointer; margin: 0;
+  border: 1px solid var(--border); border-radius: 7px; padding: 10px 12px; color: var(--text); font-size: 13px;
+}
+#d-mode label:has(:checked) { border-color: var(--accent); background: var(--panel-2); }
+#d-mode input { accent-color: var(--accent); margin: 0; }
+#d-mode small { color: var(--ok); font-weight: 600; }
+#d-fields > div { min-width: 0; }
+#d-syn-error:empty { display: none; }
+#d-offline-hint, #d-json-hint { font-size: 13px; line-height: 1.5; }
 
 button {
   padding: 8px 14px; background: var(--accent); color: white; border: none; border-radius: 6px;
@@ -171,9 +182,9 @@ pre { background: var(--panel-2); padding: 10px; border-radius: 6px; overflow-x:
 .result-navigation label { margin: 0; }
 .result-navigation select { width: auto; }
 .result-navigation button { padding: 6px 10px; }
-#r-range { margin-right: auto; color: var(--muted); }
-#r-page { font-variant-numeric: tabular-nums; }
-#r-table { max-height: 65vh; }
+.result-navigation [role=status] { margin-right: auto; color: var(--muted); }
+.result-navigation [aria-live] { font-variant-numeric: tabular-nums; }
+#r-table, #e-table { max-height: 65vh; overflow-wrap: anywhere; }
 #r-table th { min-width: 100px; vertical-align: bottom; }
 #r-table th:first-child { min-width: 70px; }
 #r-table th:nth-child(2) { min-width: 200px; }
@@ -182,7 +193,7 @@ pre { background: var(--panel-2); padding: 10px; border-radius: 6px; overflow-x:
 }
 @media (max-width: 520px) {
   .result-filters .result-search, .result-filters .score-range { grid-column: 1 / -1; }
-  #r-range { width: 100%; }
+  .result-navigation [role=status] { width: 100%; }
 }
 #r-table th:has(.help-icon:focus), th:has(.help-icon:hover) { z-index: 2; }
 @media (max-width: 620px) {

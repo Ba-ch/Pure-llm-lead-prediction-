@@ -3,8 +3,10 @@ import { methodDetails } from './methodDetails';
 /** « Erreurs » tab: misclassified rows, with label, probs and full text. */
 import type { RowResult } from '../types';
 import { state } from './state';
+import { renderPredictionErrors } from './predictionResults';
 
 export function renderErrors(host: HTMLElement): void {
+  if (state.predictions) return renderPredictionErrors(host, state.predictions);
   host.innerHTML = `
     <section class="tab" data-tab="errors">
       <h2>Errors</h2>

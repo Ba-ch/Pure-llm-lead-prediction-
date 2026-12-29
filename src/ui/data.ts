@@ -4,9 +4,11 @@ import Papa from 'papaparse';
 import * as XLSX from 'xlsx';
 import { anonymise, DEFAULT_ANON, validateCustomPatterns } from '../anonymize';
 import { DEFAULT_SYNONYMS, normaliseLabels, conversationTurns, formatConversation, type LabelSynonyms } from '../parse';
-import type { ClassName } from '../types';
+import { readPredictions, suggestPredictionColumns } from '../predictions';
+import { importResultsJson } from '../resultExport';
+import type { ClassName, RowResult } from '../types';
 import { CLASSES } from '../types';
-import { state, type DataRow } from './state';
+import { rememberPredictions, rememberResults, state, type DataRow } from './state';
 
 interface ParsedTable { headers: string[]; rows: Record<string, unknown>[]; }
 
@@ -47,25 +49,33 @@ async function readFile(file: File): Promise<ParsedTable> {
   throw new Error(`Unknown extension: ${ext}`);
 }
 
-export function renderData(host: HTMLElement): void {
+export function renderData(host: HTMLElement, openResults?: () => void): void {
   host.innerHTML = `
     <section class="tab" data-tab="data">
       <h2>Data</h2>
       <div class="panel">
         <h3>Import file</h3>
-        <div class="row">
-          <div><label>CSV, XLSX or JSONL</label><input id="d-file" type="file" accept=".csv,.xlsx,.xls,.jsonl" /></div>
+        <div id="d-mode" role="radiogroup" aria-label="Import mode">
+          <label><input id="d-score" type="radio" name="data-mode" checked /> Prepare conversations for scoring</label>
+          <label><input id="d-offline" type="radio" name="data-mode" /> View existing LLM predictions <small>No API calls</small></label>
         </div>
+        <div class="row">
+          <div><label>CSV, Excel, JSONL or saved scoring JSON</label><input id="d-file" type="file" accept=".csv,.xlsx,.xls,.jsonl,.json" /></div>
+        </div>
+        <p id="d-offline-hint" hidden>Choose the column with your model’s predictions. Add a separate human label column for evaluation. Conversation text is optional.</p>
+        <p id="d-json-hint" hidden>Saved scoring results detected. The app will rebuild the full report locally from the saved probabilities.</p>
         <div id="d-columns" style="display:none">
-          <div class="grid">
-            <div><label>Conversation column</label><select id="d-col-text"></select></div>
-            <div><label>Label column (optional)</label><select id="d-col-label"><option value="">—</option></select></div>
+          <div class="grid" id="d-fields">
+            <div><label id="d-text-label">Conversation column</label><select id="d-col-text"></select></div>
+            <div hidden><label>LLM prediction column</label><select id="d-col-prediction"></select></div>
+            <div><label>Human label column (optional)</label><select id="d-col-label"><option value="">—</option></select></div>
+            <div hidden><label>Row ID column (optional)</label><select id="d-col-id"></select></div>
             <div><label>Limit to first N rows (empty = all)</label><input id="d-limit" type="number" min="1" /></div>
           </div>
         </div>
       </div>
 
-      <div class="panel">
+      <div class="panel" id="d-anon">
         <h3>Anonymization before sending</h3>
         <p>Emails, phone numbers and likely names are masked locally before scoring.
           Name detection can miss names or mask other words. Check the preview and add patterns for your data.</p>
@@ -76,8 +86,8 @@ export function renderData(host: HTMLElement): void {
         </div>
       </div>
 
-      <div class="panel">
-        <h3>Human label mapping</h3>
+      <div class="panel" id="d-mapping">
+        <h3 id="d-mapping-title">Human label mapping</h3>
         <p id="d-syn-help">Enter comma-separated labels for each class. Matching ignores capitalization and spaces. Clear a field to restore its default labels.</p>
         <div class="grid">
           <div><label for="d-syn-cold">Cold</label><input id="d-syn-cold" type="text" aria-describedby="d-syn-help" /></div>
@@ -102,14 +112,17 @@ export function renderData(host: HTMLElement): void {
         <div id="d-preview-body"></div>
       </div>
 
-      <div id="d-errors"></div>
+      <div id="d-errors" role="alert"></div>
     </section>
   `;
 
   const $ = <T extends HTMLElement>(id: string) => host.querySelector('#' + id) as T;
   const fileInput = $<HTMLInputElement>('d-file');
+  const offline = $<HTMLInputElement>('d-offline');
   const colText = $<HTMLSelectElement>('d-col-text');
   const colLabel = $<HTMLSelectElement>('d-col-label');
+  const colPrediction = $<HTMLSelectElement>('d-col-prediction');
+  const colId = $<HTMLSelectElement>('d-col-id');
   const limit = $<HTMLInputElement>('d-limit');
   const anonCustom = $<HTMLTextAreaElement>('d-anon-custom');
   const anonErr = $<HTMLDivElement>('d-anon-regex-err');
@@ -125,7 +138,9 @@ export function renderData(host: HTMLElement): void {
   const count = $<HTMLSpanElement>('d-count');
 
   addFormHelp(host, {
+    'd-score': 'dataMode', 'd-offline': 'dataMode',
     'd-file': 'file', 'd-col-text': 'colText', 'd-col-label': 'colLabel',
+    'd-col-prediction': 'colPrediction', 'd-col-id': 'colId',
     'd-limit': 'limitN', 'd-anon-custom': 'customPatterns',
     'd-syn-cold': 'synCold', 'd-syn-warm': 'synWarm', 'd-syn-hot': 'synHot'
   });
@@ -136,38 +151,81 @@ export function renderData(host: HTMLElement): void {
   if (state.limitN !== null) limit.value = String(state.limitN);
 
   let table: ParsedTable | null = null;
+  let saved: RowResult[] | null = null;
+
+  function updateMode() {
+    const local = offline.checked || !!saved;
+    $('d-mode').hidden = !!saved;
+    $('d-anon').hidden = local;
+    $('d-mapping').hidden = !!saved;
+    $('d-offline-hint').hidden = !offline.checked || !!saved;
+    $('d-json-hint').hidden = !saved;
+    $('d-load').textContent = local ? 'View results' : 'Load / refresh';
+    $('d-text-label').textContent = local ? 'Conversation column (optional)' : 'Conversation column';
+    $('d-mapping-title').textContent = local ? 'Prediction and human label mapping' : 'Human label mapping';
+    colPrediction.parentElement!.hidden = colId.parentElement!.hidden = !local;
+    errors.replaceChildren();
+    synError.replaceChildren();
+    dist.style.display = preview.style.display = 'none';
+    $('d-columns').style.display = table ? '' : 'none';
+    const size = table?.rows.length ?? saved?.length;
+    count.textContent = size ? size + ' rows imported' : '';
+    if (!table) return;
+    const { headers } = table;
+    function fill(select: HTMLSelectElement, blank: string, selected: string) {
+      select.replaceChildren();
+      if (blank) select.add(new Option(blank, ''));
+      for (const header of headers) select.add(new Option(header, header));
+      select.value = selected;
+    }
+    if (local) {
+      const columns = suggestPredictionColumns(headers);
+      fill(colPrediction, 'Choose a column', columns.prediction);
+      fill(colId, 'Use row numbers', columns.id);
+      fill(colText, '—', columns.text);
+      fill(colLabel, '—', columns.label);
+    } else {
+      fill(colText, '', headers.find(h => /conv|text|message/i.test(h)) ?? headers[0]);
+      fill(colLabel, '—', headers.find(h => /^label(_1|1)?$/i.test(h)) ?? '');
+    }
+  }
+
+  // The two imports use independent mappings so a prediction code cannot alter later scoring.
+  let otherMapping = CLASSES.map((c, i) => [...DEFAULT_SYNONYMS[c], 'ABC'[i]].join(', '));
+  $('d-mode').onchange = () => {
+    const fields = [synCold, synWarm, synHot];
+    const previous = fields.map(field => field.value);
+    fields.forEach((field, i) => { field.value = otherMapping[i]; });
+    otherMapping = previous;
+    updateMode();
+  };
+  colPrediction.onchange = () => {
+    if (colLabel.value === colPrediction.value) colLabel.value = '';
+  };
 
   fileInput.onchange = async () => {
     const f = fileInput.files?.[0];
     if (!f) return;
     table = null;
+    saved = null;
     state.rows = [];
-    count.textContent = '';
-    errors.replaceChildren();
-    $('d-columns').style.display = dist.style.display = preview.style.display = 'none';
+    updateMode();
     try {
-      const parsed = await readFile(f);
-      if (fileInput.files?.[0] !== f) return;
-      if (!parsed.headers.length || !parsed.rows.length) throw new Error('No conversation records found.');
-      table = parsed;
-      $('d-columns').style.display = '';
-      const fill = (sel: HTMLSelectElement, includeBlank: boolean) => {
-        sel.innerHTML = includeBlank ? '<option value="">—</option>' : '';
-        for (const h of table!.headers) {
-          const o = document.createElement('option');
-          o.value = h; o.textContent = h;
-          sel.appendChild(o);
-        }
-      };
-      fill(colText, false);
-      fill(colLabel, true);
-      // Heuristic defaults
-      const t = table!.headers.find(h => /conv|text|message/i.test(h)) ?? table!.headers[0];
-      if (t) colText.value = t;
-      const l = table!.headers.find(h => /^label(_1|1)?$/i.test(h));
-      if (l) colLabel.value = l;
-      count.textContent = `${table!.rows.length} rows imported`;
+      if (f.name.toLowerCase().endsWith('.json')) {
+        const text = await f.text();
+        if (fileInput.files?.[0] !== f) return;
+        const results = importResultsJson(text.replace(/^\uFEFF/, ''), f.name);
+        if (!results.length) throw new Error('The scoring export has no results.');
+        saved = results;
+      } else {
+        const parsed = await readFile(f);
+        if (fileInput.files?.[0] !== f) return;
+        if (!parsed.headers.length || !parsed.rows.length) throw new Error('No records found.');
+        table = parsed;
+      }
+      updateMode();
     } catch (e) {
+      if (fileInput.files?.[0] !== f) return;
       errors.innerHTML = `<div class="status err">File read error: ${esc((e as Error).message)}</div>`;
     }
   };
@@ -175,9 +233,14 @@ export function renderData(host: HTMLElement): void {
   $('d-load').onclick = () => {
     synError.className = '';
     synError.textContent = '';
+    if (saved) {
+      rememberResults(saved);
+      openResults?.();
+      return;
+    }
     if (!table) { errors.innerHTML = `<div class="status err">Import a file first.</div>`; return; }
     const patterns = anonCustom.value.split('\n').map(l => l.trim()).filter(Boolean);
-    const regexErrs = validateCustomPatterns(patterns);
+    const regexErrs = offline.checked ? [] : validateCustomPatterns(patterns);
     if (regexErrs.length) {
       anonErr.innerHTML = regexErrs.map(e =>
         `<div class="status err">Regex line ${e.index + 1}: ${esc(e.error)}</div>`).join('');
@@ -202,6 +265,21 @@ export function renderData(host: HTMLElement): void {
     const colL = colLabel.value;
 
     const rawRows = limitN ? table.rows.slice(0, limitN) : table.rows;
+    if (offline.checked) {
+      const columns = { prediction: colPrediction.value, label: colL, text: colT, id: colId.value };
+      errors.replaceChildren();
+      try {
+        const predictions = readPredictions(rawRows, columns, synonyms);
+        rememberPredictions({ name: fileInput.files![0].name, columns, rows: predictions });
+      } catch (e) {
+        synError.className = 'status err';
+        synError.textContent = (e as Error).message;
+        return;
+      }
+      count.textContent = rawRows.length + ' rows loaded locally';
+      openResults?.();
+      return;
+    }
     const labelsRaw = colL ? rawRows.map(r => r[colL]) : [];
     let mapped: ReturnType<typeof normaliseLabels>;
     errors.replaceChildren();

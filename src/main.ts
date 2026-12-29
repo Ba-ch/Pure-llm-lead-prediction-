@@ -15,7 +15,7 @@ const app = document.getElementById('app')!;
 app.innerHTML = `
   <header>
     <h1>Commercial Intent Scoring — logprobs</h1>
-    <span class="warn-badge">LLM calls are sent from your browser to the configured provider</span>
+    <span class="warn-badge">Live scoring sends data to your provider. Imported results stay in your browser.</span>
   </header>
 `;
 
@@ -40,7 +40,7 @@ const rendered: Record<TabId, boolean> = {
   settings: false, data: false, scoring: false, results: false, comparison: false, errors: false
 };
 
-mountTabs(nav, (id: TabId) => {
+const showTab = mountTabs(nav, (id: TabId) => {
   console.log('[Tabs] onShow called:', id, 'state.results.length:', state.results.length);
   if (id === 'results' || id === 'errors') {
     // Always re-render these, they read state.results
@@ -54,7 +54,7 @@ mountTabs(nav, (id: TabId) => {
   console.log('[Tabs] Rendering tab:', id);
   switch (id) {
     case 'settings': renderSettings(hosts.settings); break;
-    case 'data':     renderData(hosts.data); break;
+    case 'data':     renderData(hosts.data, () => showTab('results')); break;
     case 'scoring':  renderScoring(hosts.scoring); break;
     case 'results':  renderResults(hosts.results); break;
     case 'comparison': renderComparison(hosts.comparison); break;

@@ -4,6 +4,7 @@ import { caption, fileName } from '../articleExports';
 import { addFormHelp, fieldLabel } from './help';
 import { mountFinalEvaluation } from './finalEvaluation';
 import { mountResultTable } from './resultTable';
+import { renderPredictions } from './predictionResults';
 import { mountFusionWeights } from './fusionWeights';
 import { methodDetails } from './methodDetails';
 import { parseConversation } from '../parse';
@@ -11,11 +12,12 @@ import { downloadDictionary, downloadResultsCsv } from '../resultExport';
 import { state } from './state';
 
 export function renderResults(host: HTMLElement): void {
+  if (state.predictions) return renderPredictions(host, state.predictions);
   const sets = state.resultSets.includes(state.results) ? state.resultSets : [state.results];
   const groups = groupRuns(sets);
   const current = groups.at(-1);
   if (!current) {
-    host.innerHTML = '<section class="tab" data-tab="results"><h2>Results</h2><p>Run scoring or import a scoring export first.</p></section>';
+    host.innerHTML = '<section class="tab" data-tab="results"><h2>Results</h2><p>Import existing predictions in Data or run scoring first.</p></section>';
     return;
   }
   host.innerHTML = `<section class="tab" data-tab="results">

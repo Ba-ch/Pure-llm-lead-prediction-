@@ -6,7 +6,7 @@ import { downloadBlob, toCsv } from './csv';
 import { CLASSES, type RowResult } from './types';
 
 /** Keep text that begins with a spreadsheet formula marker readable as a literal. */
-function spreadsheetText(text: string | undefined): string {
+export function spreadsheetText(text: string | undefined): string {
   if (!text) return '';
   return /^[\s\uFEFF]*[=+@\-＝＋＠－]|^[\t\r\n]/u.test(text) ? `'${text}` : text;
 }

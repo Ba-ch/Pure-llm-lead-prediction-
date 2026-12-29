@@ -9,7 +9,7 @@ export const TABS: { id: TabId; label: string }[] = [
   { id: 'errors',   label: 'Errors' }
 ];
 
-export function mountTabs(host: HTMLElement, onShow: (id: TabId) => void): void {
+export function mountTabs(host: HTMLElement, onShow: (id: TabId) => void) {
   const nav = document.createElement('nav');
   nav.className = 'tabs';
   for (const t of TABS) {
@@ -40,4 +40,5 @@ export function mountTabs(host: HTMLElement, onShow: (id: TabId) => void): void 
   // Default
   showTab('settings');
   (window as unknown as { __showTab: (id: TabId) => void }).__showTab = showTab;
+  return showTab;
 }

@@ -1,13 +1,68 @@
 import { CLASSES, type ClassName, type RowResult } from '../types';
 import { addFormHelp, columnHeader, fieldLabel } from './help';
 
-const classOptions = CLASSES.map(c => `<option value="${c}">${c}</option>`).join('');
+export const classOptions = CLASSES.map(c => `<option value="${c}">${c}</option>`).join('');
 
-function selectFilter(id: string, label: string, options: string): string {
+export function selectFilter(id: string, label: string, options: string): string {
   return `<div>
     <label for="${id}">${label}</label>
     <select id="${id}"><option value="">All</option>${options}</select>
   </div>`;
+}
+
+/** Shared by the scoring report and tables of imported classifications. */
+export function pagedTable(fields: string[], prefix = 'r'): string {
+  return `<nav class="result-navigation" aria-label="Results pages">
+      <span id="${prefix}-range" role="status"></span>
+      <label for="${prefix}-size">Rows per page</label>
+      <select id="${prefix}-size"><option>10</option><option selected>25</option><option>50</option><option>100</option></select>
+      <button id="${prefix}-first" class="secondary" aria-label="First page">«</button>
+      <button id="${prefix}-prev" class="secondary">Previous</button>
+      <span id="${prefix}-page" aria-live="polite"></span>
+      <button id="${prefix}-next" class="secondary">Next</button>
+      <button id="${prefix}-last" class="secondary" aria-label="Last page">»</button>
+    </nav>
+    <div class="table-wrap" id="${prefix}-table">
+      <table aria-label="Conversation results">
+        <thead><tr>${fields.map(columnHeader).join('')}</tr></thead><tbody></tbody>
+      </table>
+    </div>`;
+}
+
+export function mountPages<T>(
+  host: HTMLElement, total: number, renderPage: (rows: readonly T[]) => void, prefix = 'r'
+) {
+  const table = host.querySelector<HTMLElement>('#' + prefix + '-table')!;
+  const size = host.querySelector<HTMLSelectElement>('#' + prefix + '-size')!;
+  const button = (id: string) => host.querySelector<HTMLButtonElement>('#' + prefix + '-' + id)!;
+  addFormHelp(host, { [size.id]: 'pageSize' });
+  let matches: readonly T[] = [];
+  let page = 1;
+  function showPage(requested: number) {
+    const limit = Number(size.value);
+    const pages = Math.ceil(matches.length / limit);
+    page = Math.max(1, Math.min(requested, pages));
+    const start = (page - 1) * limit;
+    const visible = matches.slice(start, start + limit);
+    renderPage(visible);
+    table.scrollTop = 0;
+    table.hidden = !visible.length;
+    host.querySelector('#' + prefix + '-page')!.textContent = pages ? `Page ${page} of ${pages}` : 'No pages';
+    host.querySelector('#' + prefix + '-range')!.textContent = matches.length
+      ? `${start + 1}–${start + visible.length} of ${matches.length} matching rows (${total} total)`
+      : 'No results match these filters.';
+    button('first').disabled = button('prev').disabled = page === 1;
+    button('last').disabled = button('next').disabled = page >= pages;
+  }
+  size.onchange = () => showPage(1);
+  button('first').onclick = () => showPage(1);
+  button('prev').onclick = () => showPage(page - 1);
+  button('next').onclick = () => showPage(page + 1);
+  button('last').onclick = () => showPage(Math.ceil(matches.length / Number(size.value)));
+  return (rows: readonly T[], keepPage = false) => {
+    matches = rows;
+    showPage(keepPage ? page : 1);
+  };
 }
 
 export function mountResultTable(
@@ -45,25 +100,11 @@ export function mountResultTable(
       </div>
     </form>
     <small>Filters apply to the table and both CSV downloads across all pages. Charts and evaluation cover the full run.</small>
-    <nav class="result-navigation" aria-label="Results pages">
-      <span id="r-range" role="status"></span>
-      <label for="r-size">Rows per page</label>
-      <select id="r-size"><option>10</option><option selected>25</option><option>50</option><option>100</option></select>
-      <button id="r-first" class="secondary" aria-label="First page">«</button>
-      <button id="r-prev" class="secondary">Previous</button>
-      <span id="r-page" aria-live="polite"></span>
-      <button id="r-next" class="secondary">Next</button>
-      <button id="r-last" class="secondary" aria-label="Last page">»</button>
-    </nav>
-    <div class="table-wrap" id="r-table">
-      <table aria-label="Conversation results">
-        <thead><tr>${fields.map(columnHeader).join('')}</tr></thead><tbody></tbody>
-      </table>
-    </div>`;
+    ${pagedTable(fields)}`;
   addFormHelp(host, {
     'r-search': 'resultSearch', 'r-status': 'status', 'r-final': 'finalClass', 'r-label': 'label',
     'r-agree': 'agree', 'r-digit': 'digit.classPredicted', 'r-abc': 'abc.classPredicted',
-    'r-min': 'minScore', 'r-max': 'maxScore', 'r-size': 'pageSize'
+    'r-min': 'minScore', 'r-max': 'maxScore'
   });
 
   const form = host.querySelector('form')!;
@@ -72,32 +113,16 @@ export function mountResultTable(
   const input = (id: string) => host.querySelector<HTMLInputElement>('#r-' + id)!;
   const select = (id: string) => host.querySelector<HTMLSelectElement>('#r-' + id)!;
   const button = (id: string) => host.querySelector<HTMLButtonElement>('#r-' + id)!;
-  const size = select('size');
   const toggle = button('toggle-filters');
   const activeFilters = host.querySelector('#r-active-filters')!;
   const controls = Array.from(form.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input, select'));
-  let matches = rows;
-  let page = 1;
   let visible: readonly RowResult[] = [];
-
-  function showPage(requested: number): void {
-    const limit = Number(size.value);
-    const pages = Math.ceil(matches.length / limit);
-    page = Math.max(1, Math.min(requested, pages));
-    const start = (page - 1) * limit;
-    visible = matches.slice(start, start + limit);
+  const showMatches = mountPages<RowResult>(host, rows.length, slice => {
+    visible = slice;
     body.innerHTML = renderRows(visible, bias, predictionColumns);
-    table.scrollTop = 0;
-    table.hidden = !visible.length;
-    host.querySelector('#r-page')!.textContent = pages ? `Page ${page} of ${pages}` : 'No pages';
-    host.querySelector('#r-range')!.textContent = matches.length
-      ? `${start + 1}–${start + visible.length} of ${matches.length} matching rows (${rows.length} total)`
-      : 'No results match these filters.';
-    button('first').disabled = button('prev').disabled = page === 1;
-    button('last').disabled = button('next').disabled = page >= pages;
-  }
+  });
 
-  function applyFilters(requestedPage = 1): void {
+  function applyFilters(keepPage = false): void {
     const query = input('search').value.trim().toLowerCase();
     const min = input('min').valueAsNumber, max = input('max').valueAsNumber;
     const status = select('status').value, finalClass = select('final').value;
@@ -109,7 +134,7 @@ export function mountResultTable(
     const invalidRange = !form.checkValidity() || min > max;
     // Adding digit probabilities can put an exact percentage just outside an inclusive bound.
     const scoreTolerance = 1e-12;
-    matches = invalidRange ? [] : rows.filter(row => {
+    const matches = invalidRange ? [] : rows.filter(row => {
       if (status && row.status !== status) return false;
       if (label && (row.label ?? 'none') !== label) return false;
       if (finalClass && row.fusion?.finalClass !== finalClass) return false;
@@ -121,7 +146,7 @@ export function mountResultTable(
       return !query || row.id.toLowerCase().includes(query) || row.excerpt.toLowerCase().includes(query)
         || row.textAnonymised.toLowerCase().includes(query);
     });
-    showPage(requestedPage);
+    showMatches(matches, keepPage);
     if (invalidRange) host.querySelector('#r-range')!.textContent = 'Use scores from 0 to 100 with the minimum at or below the maximum.';
     onFilter(matches);
   }
@@ -135,11 +160,6 @@ export function mountResultTable(
   form.oninput = event => { if (event.target instanceof HTMLInputElement) applyFilters(); };
   form.onchange = event => { if (event.target instanceof HTMLSelectElement) applyFilters(); };
   button('clear').onclick = () => { form.reset(); applyFilters(); };
-  size.onchange = () => showPage(1);
-  button('first').onclick = () => showPage(1);
-  button('prev').onclick = () => showPage(page - 1);
-  button('next').onclick = () => showPage(page + 1);
-  button('last').onclick = () => showPage(Math.ceil(matches.length / Number(size.value)));
   body.onclick = event => {
     if (!(event.target instanceof Element)) return;
     const trigger = event.target.closest<HTMLButtonElement>('button[data-conversation]');
@@ -148,10 +168,10 @@ export function mountResultTable(
     if (row) openConversation(row);
   };
   applyFilters();
-  return () => applyFilters(page);
+  return () => applyFilters(true);
 }
 
-function classTag(value?: ClassName | 'review'): string {
+export function classTag(value?: ClassName | 'review' | null): string {
   return value ? `<span class="chip ${value}">${value}</span>` : '';
 }
 

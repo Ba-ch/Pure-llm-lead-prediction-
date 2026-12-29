@@ -17,19 +17,22 @@ import { downloadDictionary, downloadResultsCsv, exportResultsJson, importResult
 import { rememberResults, state } from './state';
 
 /** The Data tab can replace the loaded rows while the Scoring form stays mounted. */
-export function refreshScoringRows(host: HTMLElement): void {
-  const calculation = host.querySelector('#s-calculation');
-  if (calculation && state.results[0]) calculation.innerHTML = methodDetails(state.results[0]);
+export function refreshScoringRows(host: HTMLElement, refreshDetails = true): void {
   const limit = host.querySelector<HTMLInputElement>('#s-row-limit')!;
   if (limit.disabled) return;
   const available = state.rows.length;
+  if (refreshDetails) showDetails(host);
+  const imported = !!state.predictions;
+  host.querySelector<HTMLButtonElement>('#s-run')!.disabled = imported && !available;
+  for (const button of host.querySelectorAll<HTMLButtonElement>('#s-export, #s-export-csv')) button.disabled = imported;
   limit.max = String(available);
   const count = limit.value === '' ? available : limit.valueAsNumber;
   const valid = limit.validity.valid;
   const eligible = state.rows.slice(0, valid ? count : available).filter(row => !row.inputError && row.anonymised.trim());
   host.querySelector<HTMLInputElement>('#s-bias-n')!.max = String(eligible.length);
   const hint = host.querySelector('#s-row-hint')!;
-  if (!available) hint.textContent = 'Load conversations in the Data tab first.';
+  if (!available && imported) hint.textContent = 'Your imported predictions are in Results. Load new conversations in Data to run scoring.';
+  else if (!available) hint.textContent = 'Load conversations in the Data tab first.';
   else if (!valid) hint.textContent = `Enter a whole number from 1 to ${available} or leave blank for all rows.`;
   else hint.textContent = count === available
     ? `All ${available} loaded rows will be scored.`
@@ -111,8 +114,6 @@ export function renderScoring(host: HTMLElement): void {
   const bar = $<HTMLDivElement>('s-progress-bar');
   const txt = $<HTMLDivElement>('s-progress-txt');
   const status = $<HTMLDivElement>('s-status');
-  const sample = $<HTMLDivElement>('s-sample');
-  const sampleBody = $<HTMLDivElement>('s-sample-body');
 
   const rowLimit = $<HTMLInputElement>('s-row-limit');
   const sampleSize = $<HTMLInputElement>('s-bias-n');
@@ -121,7 +122,7 @@ export function renderScoring(host: HTMLElement): void {
     's-row-limit': 'rowsToScore', 's-bias-n': 'N', 's-custom': 'customSystem', 's-custom-abc': 'customAbc', 's-include-original': 'includeOriginal'
   });
   sampleSize.value = String(state.N);
-  rowLimit.oninput = () => refreshScoringRows(host);
+  rowLimit.oninput = () => refreshScoringRows(host, false);
   refreshScoringRows(host);
   orderSel.value = state.invertAbc ? 'cba' : 'abc';
 
@@ -134,7 +135,7 @@ export function renderScoring(host: HTMLElement): void {
       const invalid = state.results.filter(row => row.status === 'invalid' || row.status === 'invalid_output').length;
       status.textContent = `${state.results.length} results imported. Method 1 and fusion were recalculated using saved probabilities for digits 1–9.` +
         (invalid ? ` Invalid rows: ${invalid}. See Results for details.` : '');
-      showDetails();
+      refreshScoringRows(host);
     } catch (error) {
       status.textContent = (error as Error).message;
     } finally {
@@ -329,31 +330,33 @@ export function renderScoring(host: HTMLElement): void {
     runB.disabled = false; cancelB.disabled = true;
     rowLimit.disabled = false;
     refreshScoringRows(host);
-    showDetails();
   };
+}
 
-  showDetails();
-  function showDetails(): void {
-    $('s-bias').innerHTML = biasSummary(state.results);
-    const first = state.results[0];
-    sample.style.display = first ? '' : 'none';
-    if (first) {
-      if (first.status !== 'ok') {
-        const message = document.createElement('div');
-        message.className = 'status err';
-        message.textContent = first.error ?? first.status;
-        sampleBody.innerHTML = fieldLabel('error');
-        sampleBody.append(message);
-      } else {
-        sampleBody.innerHTML = `<div class="kv">
-          <div class="k">${fieldLabel('id')}</div><div data-id></div>
-          <div class="k">${fieldLabel('status')}</div><div>${first.status}</div>
-          <div class="k">${fieldLabel('excerpt')}</div><div data-excerpt></div>
-        </div><div id="s-calculation">${methodDetails(first)}</div>`;
-        sampleBody.querySelector('[data-id]')!.textContent = first.id;
-        sampleBody.querySelector('[data-excerpt]')!.textContent = first.excerpt;
-      }
-    }
+function showDetails(host: HTMLElement): void {
+  const sample = host.querySelector<HTMLElement>('#s-sample')!;
+  const sampleBody = host.querySelector<HTMLElement>('#s-sample-body')!;
+  host.querySelector('#s-bias')!.innerHTML = biasSummary(state.results);
+  const first = state.results[0];
+  sample.style.display = first ? '' : 'none';
+  if (!first) {
+    sampleBody.replaceChildren();
+    return;
+  }
+  if (first.status !== 'ok') {
+    const message = document.createElement('div');
+    message.className = 'status err';
+    message.textContent = first.error ?? first.status;
+    sampleBody.innerHTML = fieldLabel('error');
+    sampleBody.append(message);
+  } else {
+    sampleBody.innerHTML = `<div class="kv">
+      <div class="k">${fieldLabel('id')}</div><div data-id></div>
+      <div class="k">${fieldLabel('status')}</div><div>${first.status}</div>
+      <div class="k">${fieldLabel('excerpt')}</div><div data-excerpt></div>
+    </div><div id="s-calculation">${methodDetails(first)}</div>`;
+    sampleBody.querySelector('[data-id]')!.textContent = first.id;
+    sampleBody.querySelector('[data-excerpt]')!.textContent = first.excerpt;
   }
 }
 
