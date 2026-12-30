@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseConversation, normaliseLabel, normaliseLabels } from '../src/parse';
+import { conversationTurns, formatConversation, parseConversation, normaliseLabel, normaliseLabels } from '../src/parse';
 
 describe('parseConversation', () => {
   it('parses bot/user markers in lower case', () => {
@@ -18,9 +18,74 @@ describe('parseConversation', () => {
     ]);
   });
 
-  it('wraps marker-less text as a single user turn', () => {
+  it('leaves unlabeled text for contextual attribution instead of assuming it is the customer', () => {
     expect(parseConversation('juste du texte')).toEqual([
-      { role: 'user', content: 'juste du texte' }
+      { role: 'unattributed', content: 'juste du texte' }
+    ]);
+    expect(parseConversation('Should I book it?\nNo thanks.')).toEqual([
+      { role: 'unattributed', content: 'Should I book it?\nNo thanks.' }
+    ]);
+  });
+
+  it('recognizes roles across languages, timestamps, handoffs and consecutive turns', () => {
+    const turns = parseConversation([
+      '[10:23] CUSTOMER: I need evening classes.',
+      '[Chatbot] Please wait.',
+      '10:25:10 - Sales rep: Is Tuesday OK?',
+      'Alex (conseillère) : À 19 h ?',
+      'Cliente — Parfait.',
+      '12/12/2025, 10:27 - Client: Je confirme.'
+    ].join('\r\n'));
+    expect(turns.map(t => t.role)).toEqual(['user', 'bot', 'bot', 'bot', 'user', 'user']);
+    expect(turns.map(t => t.content)).toEqual([
+      'I need evening classes.', 'Please wait.', 'Is Tuesday OK?', 'À 19 h ?', 'Parfait.', 'Je confirme.'
+    ]);
+    expect(parseConversation(formatConversation(turns))).toEqual(turns);
+  });
+
+  it('uses the same role aliases in structured messages without reparsing message content', () => {
+    expect(conversationTurns([
+      { role: 'sales_representative', content: 'I suggest Monday.' },
+      { role: 'BUYER', content: 'Your agent: Monday is full.' },
+      { role: 'commerciale', content: 'Mardi ?' },
+      { role: 'Acheteuse', content: 'Oui' }
+    ])).toEqual([
+      { role: 'bot', content: 'I suggest Monday.' },
+      { role: 'user', content: 'Your agent: Monday is full.' },
+      { role: 'bot', content: 'Mardi ?' },
+      { role: 'user', content: 'Oui' }
+    ]);
+    expect(() => conversationTurns([{ role: 'system', content: 'Test' }])).toThrow('Invalid role');
+  });
+
+  it('keeps distinct speakers stable without exposing names or inferring roles from order', () => {
+    const participants = parseConversation('Jo Martin: Can I help?\nSam: I need a room.\nJo Martin: When?');
+    const numbered = conversationTurns([
+      { role: 'SPEAKER_02', content: 'Can I help?' },
+      { role: 'SPEAKER_01', content: 'I need a room.' },
+      { role: 'SPEAKER_02', content: 'When?' }
+    ]);
+    expect(participants).toEqual(numbered);
+    expect(participants.map(t => t.role)).toEqual(['speaker 1', 'speaker 2', 'speaker 1']);
+    const scored = formatConversation(participants);
+    expect(scored).not.toMatch(/Martin|Sam/);
+    expect(parseConversation(scored)).toEqual(participants);
+  });
+
+  it('keeps metadata and multi-line text intact and handles traditional inline markers', () => {
+    expect(parseConversation('Subject: Appointment\nSales: Hello! Customer: Hi\nNote: Afternoon only.')).toEqual([
+      { role: 'unattributed', content: 'Subject: Appointment' },
+      { role: 'bot', content: 'Hello!' },
+      { role: 'user', content: 'Hi\nNote: Afternoon only.' }
+    ]);
+  });
+
+  it('distinguishes quoted text from a customer response on the same line', () => {
+    expect(parseConversation('Sales (Jo): Quoting the customer: book it.')).toEqual([
+      { role: 'bot', content: 'Quoting the customer: book it.' }
+    ]);
+    expect(parseConversation('Conseiller 2: Je confirme ? Client: Non.')).toEqual([
+      { role: 'bot', content: 'Je confirme ?' }, { role: 'user', content: 'Non.' }
     ]);
   });
 

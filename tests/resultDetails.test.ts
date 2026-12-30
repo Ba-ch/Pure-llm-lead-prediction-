@@ -116,6 +116,39 @@ describe('detailed scoring results', () => {
     expect(host.querySelector('#s-status')?.textContent).toContain('0 API calls');
   });
 
+  it('reopens a Scoring JSON export in a fresh session without model calls or the source dataset', async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const digit = scoreDigit([{ token: '8', logprob: 0 }])!;
+    const abc = abcFromLogprobs([{ token: 'C', logprob: 0 }]);
+    state.results = [{
+      id: '42', status: 'ok', label: 'warm', digit, abc,
+      excerpt: 'Quote request', textAnonymised: scoredText, textOriginal: originalText
+    }];
+    const host = document.createElement('div');
+    renderScoring(host);
+    host.querySelector<HTMLButtonElement>('#s-export')!.click();
+    const [name, json, type] = vi.mocked(downloadBlob).mock.calls[0];
+    expect(name).toBe('results.json');
+    expect(type).toBe('application/json');
+    expect(json).not.toContain('lead@example.test');
+
+    state.rows = [];
+    state.results = [];
+    state.resultSets = [];
+    renderScoring(host);
+    const input = host.querySelector<HTMLInputElement>('#s-import')!;
+    Object.defineProperty(input, 'files', { value: [{ name, text: async () => json }] });
+    input.dispatchEvent(new Event('change'));
+    await vi.waitFor(() => expect(state.results).toHaveLength(1));
+    expect(state.results[0]).toMatchObject({
+      id: '42', status: 'ok', label: 'warm', digit, abc,
+      textAnonymised: scoredText, fusion: { finalClass: 'hot' }
+    });
+    expect(host.querySelector('#s-sample [data-id]')?.textContent).toBe('42');
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it('shows both original prompts, reverses edited signals and caches the methods independently', async () => {
     const cache = new Map<string, unknown>();
     __setFakeDbForTests({
@@ -146,6 +179,8 @@ describe('detailed scoring results', () => {
       expect(editor.value).toContain('Infer the domain');
       expect(editor.value).toContain('Track motivation');
       expect(editor.value).toContain('each user turn');
+      expect(editor.value).toContain('infer roles from the whole exchange');
+      expect(editor.value).toContain('Never count a sales pitch');
     }
     expect(originalAbc).toContain('C = hot');
     const run = host.querySelector<HTMLButtonElement>('#s-run')!;
@@ -453,7 +488,7 @@ describe('detailed scoring results', () => {
 
     buttons[0].click();
     expect(dialog.showModal).toHaveBeenCalledTimes(1);
-    expect(Array.from(dialog.querySelectorAll('li strong'), element => element.textContent)).toEqual(['Agent / chatbot', 'Prospect']);
+    expect(Array.from(dialog.querySelectorAll('li strong'), element => element.textContent)).toEqual(['Agent / chatbot', 'Customer / prospect']);
     expect(dialog.querySelector('li:last-child p')?.textContent).toBe('Please send a quote to [EMAIL].\nI need "two", please.');
     expect(original.hidden).toBe(false);
     expect(original.querySelector('pre')?.textContent).toBe(originalText);

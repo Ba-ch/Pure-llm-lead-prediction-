@@ -63,7 +63,7 @@ export const FIELD_HELP: Record<string, FieldHelp> = {
   partialText: field('Limited text checks', 'Matched IDs without full conversation text in every file. These may rely on excerpts or IDs alone.'),
   unlabeled: field('Missing labels', 'Matched IDs lacking a human label in at least one file.'),
   notClassified: field('No shared decision', 'Matched and labeled IDs with at least one review, invalid result or error.'),
-  colText: field('Conversation column', 'Choose the column containing the complete user and bot conversation.'),
+  colText: field('Conversation column', 'Select the full exchange between the customer and the sales team or chatbot. Keep speaker labels and message order intact.'),
   colLabel: field('Label column', 'Choose the human label used to evaluate predictions, or leave it empty.'),
   limitN: field('Row limit', 'Load only the first part of the file. Leave this empty to load all rows.', 'Positive integer or blank', '100'),
   emails: field('Emails', 'Replace email addresses with a placeholder before sending conversations to the provider.'),

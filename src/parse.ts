@@ -1,49 +1,85 @@
-import type { ClassName, Turn } from './types';
+import type { ClassName, Role, Turn } from './types';
 import { CLASSES } from './types';
 
-/**
- * Parse a conversation written with "bot:" / "user:" markers (case-insensitive,
- * tolerant to spaces, colons variants and line breaks).
- *
- * - Missing marker: wraps the whole text as a single "user" turn.
- * - Empty text: returns an empty array.
- * - Consecutive markers: each marker starts a new turn (content may be empty).
- */
+const customerLabels = new Set([
+  'user', 'customer', 'client', 'cliente', 'prospect', 'buyer', 'lead', 'consumer', 'shopper',
+  'end user', 'utilisateur', 'utilisatrice', 'acheteur', 'acheteuse', 'prospective customer'
+]);
+const providerLabels = new Set([
+  'bot', 'chatbot', 'assistant', 'ai', 'ai assistant', 'virtual assistant', 'agent', 'human agent',
+  'sales', 'salesperson', 'sales person', 'sales rep', 'sales representative', 'sales agent',
+  'sales advisor', 'sales team', 'sales/bot', 'seller', 'advisor', 'rep', 'representative', 'support', 'support agent',
+  'customer support', 'customer service', 'customer service agent', 'service client',
+  'commercial', 'commerciale', 'agent commercial', 'conseiller', 'conseillere',
+  'conseiller commercial', 'conseillere commerciale', 'vendeur', 'vendeuse', 'assistant virtuel'
+]);
+
+function labelKeyForRole(value: string): string {
+  return value.trim().toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/[\s_-]+/g, ' ');
+}
+
+function explicitRole(key: string): 'user' | 'bot' | undefined {
+  const base = key.replace(/ #?\d+$/, '');
+  if (customerLabels.has(base)) return 'user';
+  if (providerLabels.has(base)) return 'bot';
+  return undefined;
+}
+
+// A name or diarization ID identifies a speaker, not which side they represent.
+// Replace it before anonymization so repeated turns stay linked without sending names.
+function speakerResolver() {
+  const speakers = new Map<string, number>();
+  return (label: string): Role | undefined => {
+    const key = labelKeyForRole(label);
+    const tagged = key.match(/^(.+?) *\(([^()]+)\)$/);
+    const role = tagged ? explicitRole(tagged[1]) ?? explicitRole(tagged[2]) : explicitRole(key);
+    if (role) return role;
+    if (key === 'unattributed') return 'unattributed';
+
+    const numbered = /^(?:speaker|person|participant|intervenant|locuteur|s)\s*(?:\d+|[a-z])$/.test(key);
+    const named = /^\p{Lu}[\p{L}'’.-]*(?: +\p{Lu}[\p{L}'’.-]*){0,2}$/u.test(label);
+    if (!numbered && !named) return;
+    if (/^(?:subject|objet|re|fw|fwd|from|de|to|cc|bcc|date|sent|envoye|name|nom|phone|tel|email|note|price|prix|order|system|redacted)$/.test(key)) return;
+    const id = speakers.get(key) ?? speakers.size + 1;
+    speakers.set(key, id);
+    return `speaker ${id}`;
+  };
+}
+
+const timestamp = /^(?:\[?\d{1,4}[./-]\d{1,2}[./-]\d{1,4}[, T]+|\[?)\d{1,2}:\d\d(?::\d\d(?:[.,]\d+)?)?(?:\s*[ap]m)?\]?\s*(?:[-–—]\s*)?/i;
+const bracketLabel = /^\[([^\]]{1,60})\]\s*(?:[:：–—-]\s*)?(.*)$/;
+const lineLabel = /^([^:：]{1,60}?)(?:\s*[:：]|\s+[-–—]\s+)\s*(.*)$/;
+// Only the original bot/user format permits a change of speaker mid-sentence.
+// A mention like "quoting the customer: ..." must stay with the author.
+const inlineLabel = /(?:^|[ \t]+)(bot|user)\s*[:：]\s*|(?<=[.!?…])[ \t]+([\p{L}_-]+(?:[ \t]+[\p{L}_-]+){0,3})\s*[:：]\s*/giu;
+
 export function parseConversation(text: string): Turn[] {
-  if (!text) return [];
-  const normalised = text.replace(/\r\n?/g, '\n');
-
-  // Inline markers are meaningful only after a speaker has started the dialogue.
-  const markerRe = /(^|\n|[ \t\u00A0])[ \t\u00A0]*(bot|user|agent|assistant|prospect|client)[ \t\u00A0]*[:：]/gi;
-
-  const matches: { role: 'bot' | 'user'; start: number; end: number }[] = [];
-  let m: RegExpExecArray | null;
-  while ((m = markerRe.exec(normalised)) !== null) {
-    if (m[1] && m[1] !== '\n' && (!matches.length || !/^(bot|user)$/i.test(m[2]))) continue;
-    const raw = m[2].toLowerCase();
-    const role: 'bot' | 'user' = (raw === 'user' || raw === 'prospect' || raw === 'client')
-      ? 'user'
-      : 'bot';
-    matches.push({ role, start: m.index + (m[1] ? m[1].length : 0), end: markerRe.lastIndex });
-  }
-
-  if (matches.length === 0) {
-    return [{ role: 'user', content: normalised.trim() }];
-  }
-
+  if (!text.trim()) return [];
+  const resolve = speakerResolver();
   const turns: Turn[] = [];
-  const firstStart = matches[0].start;
-  if (firstStart > 0) {
-    const preamble = normalised.slice(0, firstStart).trim();
-    if (preamble) turns.push({ role: 'bot', content: preamble });
+  for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
+    const body = line.trim().replace(timestamp, '');
+    const match = bracketLabel.exec(body) ?? lineLabel.exec(body);
+    const role = match && resolve(match[1].trim());
+    if (!role || !match) {
+      if (!turns.length) turns.push({ role: 'unattributed', content: line });
+      else turns[turns.length - 1].content += '\n' + line;
+      continue;
+    }
+    const message = match[2];
+    let current = role;
+    let start = 0;
+    for (const marker of message.matchAll(inlineLabel)) {
+      const next = explicitRole(labelKeyForRole(marker[1] ?? marker[2]));
+      if (!next) continue;
+      turns.push({ role: current, content: message.slice(start, marker.index) });
+      current = next;
+      start = marker.index! + marker[0].length;
+    }
+    turns.push({ role: current, content: message.slice(start) });
   }
-  for (let i = 0; i < matches.length; i++) {
-    const cur = matches[i];
-    const next = matches[i + 1];
-    const content = normalised.slice(cur.end, next ? next.start : normalised.length).trim();
-    turns.push({ role: cur.role, content });
-  }
-  return turns;
+  return turns.map(t => ({ role: t.role, content: t.content.trim() }))
+    .filter(t => t.role !== 'unattributed' || t.content);
 }
 
 /** Preserve structured turns without reinterpreting role-like text inside a message. */
@@ -51,18 +87,18 @@ export function conversationTurns(cell: unknown): Turn[] {
   if (cell == null) return [];
   if (typeof cell === 'string' || typeof cell === 'number') return parseConversation(String(cell));
   if (!Array.isArray(cell)) throw new Error('Expected conversation text or a list of messages.');
+  const resolve = speakerResolver();
   return cell.map((message: unknown, index) => {
     if (message && typeof message === 'object' && 'role' in message && 'content' in message &&
         typeof message.role === 'string' && typeof message.content === 'string') {
-      const role = message.role.trim().toLowerCase();
-      if (['bot', 'agent', 'assistant'].includes(role)) return { role: 'bot', content: message.content };
-      if (['user', 'client', 'prospect'].includes(role)) return { role: 'user', content: message.content };
+      const role = resolve(message.role.trim());
+      if (role) return { role, content: message.content };
     }
     throw new Error('Invalid role or content in message ' + (index + 1) + '.');
   });
 }
 
-/** Serialise turns back to the canonical bot:/user: form expected by the LLM. */
+/** Keep unresolved speaker IDs available to both scoring prompts. */
 export function formatConversation(turns: Turn[]): string {
   return turns.map(t => `${t.role} : ${t.content}`).join('\n');
 }

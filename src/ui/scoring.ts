@@ -66,8 +66,7 @@ export function renderScoring(host: HTMLElement): void {
           ${!FUSION_VALIDATED ? ' · Provisional settings pending validation' : ''}
           · Adjust weights on the Results page.
         </p>
-        <p>Both prompts infer the domain of each conversation and follow changes in the prospect’s motivation.
-          Each method rates the prospect’s readiness to act at the end of the exchange.</p>
+        <p data-ui-fr="Les deux prompts déduisent le domaine et les rôles ambigus du contexte. Ils suivent la motivation du client au fil de l’échange et évaluent sa disposition à agir à la fin. Les offres du conseiller ou du chatbot servent de contexte.">Both prompts use context to identify the domain and resolve unclear speaker roles. They track the customer’s motivation throughout the conversation and rate their readiness to act at the end. Sales and chatbot messages provide context.</p>
         ${promptEditors}
       </div>
 
@@ -90,8 +89,9 @@ export function renderScoring(host: HTMLElement): void {
           <input id="s-import" data-help-key="importResults" type="file" accept=".json" hidden />
           <button id="s-import-btn" class="secondary" type="button" data-ui-fr="Importer un JSON">Import JSON</button>
         </div>
+        <p class="guide-note" data-ui-fr="Après l’évaluation, enregistrez les résultats avec « Exporter le JSON ». Pour les consulter sans nouvel appel au modèle, cliquez sur « Importer un JSON », puis ouvrez « Résultats ».">After scoring, save the run with Export JSON. To reopen it without calling the model, use Import JSON and open Results.</p>
         <label class="checkbox-label">
-          <input id="s-include-original" type="checkbox" /> Include original conversation text in exports
+          <input id="s-include-original" type="checkbox" /> <span data-ui-fr="Inclure le texte original des conversations dans les exports">Include original conversation text in exports</span>
         </label>
         <div style="margin-top:12px">
           <div class="progress"><div id="s-progress-bar" style="width:0%"></div></div>

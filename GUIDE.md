@@ -15,6 +15,8 @@ ConversaScore uses language model log probabilities to assess a prospect’s rea
 
 ## Quick Start
 
+Already have a saved run? Skip model setup and [reopen the scoring JSON](#save-and-reopen-a-run-without-new-model-calls).
+
 ### 1. Install and run
 
 ```bash
@@ -46,6 +48,7 @@ The app opens at **http://localhost:5173**
 - Check the fixed cascade settings shown in Scoring.
 - Click **"Start scoring"**
 - Wait for progress bar to complete
+- Click **Export JSON** to save this run as `results.json` before refreshing or closing the app.
 
 ### 5. View results (Results tab)
 
@@ -184,11 +187,19 @@ Both methods are run on **every conversation**, and their results are **compared
 - Retries on network errors (429, 5xx) with exponential backoff
 - Can cancel any time with **"Cancel"** button
 
-**Export / Import:**
-- **Export JSON** saves `results`, `positionBias` and `dataDictionary` together. Import also accepts earlier arrays of results.
+#### Save and reopen a run without new model calls
+
+1. When the run finishes, go to **Scoring** and click **Export JSON**. Keep the downloaded `results.json` file. Save a separate file for each run you want to revisit.
+2. To reopen it later, go to **Scoring**, click **Import JSON** and choose that file. Open **Results** to review the report. You can also select the same file in **Data** and click **View results**.
+
+Both paths use the saved probabilities and fusion weights to recalculate predictions and rebuild the report in your browser. You can skip model setup, column mapping and **Start scoring**. Importing a saved run makes no inference requests.
+
+The JSON includes the conversations as scored, recorded settings, results, position bias summary and data dictionary. Leave **Include original conversation text in exports** unchecked to omit the separate copy of the original text. Review the scored text before sharing the file. The importer also accepts older JSON arrays of results.
+
+#### Other controls
+
 - **Export detailed CSV** includes the conversation as scored and the calculations. Original text is optional. CSV downloads include a separate `data-dictionary.csv`. If the browser blocks a second download, select **Data dictionary CSV**.
 - Focus or hover over the **i** beside a field for help. Escape dismisses the explanation.
-- **Import JSON** loads previously saved results. The application recomputes both class predictions from the probabilities and restores any weight adjustment saved with the run.
 - **Clear cache**: Delete IndexedDB cache to force re-evaluation
 
 ---
@@ -282,7 +293,15 @@ Choose 10, 25, 50 or 100 rows per page. Both Results CSV downloads include all m
 
 ### Conversation Format
 
-For text conversations, mark each speaker at the start of a line. The app groups `agent:`, `assistant:` and `bot:` into one role and `user:`, `prospect:` and `client:` into the other.
+Keep the speaker labels at the start of each line. Check how **Data** interprets them in the preview.
+
+| Examples of input labels | Label sent for scoring | How the default prompts use it |
+| --- | --- | --- |
+| `Customer:`, `Buyer:`, `Client:`, `Prospect:`, `User:` | `user` | Assess this person’s motivation and decisions. |
+| `Sales:`, `Sales rep:`, `Commercial:`, `Conseillère:`, `Agent:`, `Bot:` | `bot` | Use the offer or question to interpret the customer’s response. |
+| `Speaker A:`, `Speaker B:`, recognizable names | `speaker 1`, `speaker 2` | Infer each speaker’s role from the full exchange during scoring. |
+
+The same labels work in the `role` field of JSONL message arrays. A numbered speaker keeps the same identifier within a conversation. The number indicates order of appearance only. The model receives the text without a separate request to identify speakers.
 
 ```
 bot: Hello, I'm here to help you find a product.
@@ -293,12 +312,7 @@ bot: It's $99 per month. Would you like to try it?
 user: Yes, let me sign up!
 ```
 
-**Rules:**
-- Markers can be lowercase or uppercase: `BOT:`, `Bot:`, `bot:` all work
-- Markers can also be: `AGENT:`, `ASSISTANT:`, `PROSPECT:`, `CLIENT:`
-- If a conversation has **no markers**, it's treated as a single `user:` message
-- **Empty messages** are skipped
-- Whitespace around markers is flexible
+Role labels are case-insensitive. They can follow timestamps such as `[09:15] Customer:`. When there are no speaker labels, the text is marked `unattributed`. Both default prompts use context to distinguish requests from offers. For ambiguous conversations, add explicit roles in your file and reload it. Empty rows and exchanges containing only identified staff or bot messages remain in the results as invalid and use no model calls.
 
 **Anonymization replacements:**
 - `[EMAIL]` for email addresses

@@ -12,6 +12,39 @@ it('keeps inline turns in order without splitting ordinary references to a clien
   expect(parseConversation('user: Mon numéro client: 123')).toHaveLength(1);
 });
 
+it('shows which roles need context, keeps known roles and skips sales-only rows without inference', async () => {
+  const original = { ...state };
+  const host = document.createElement('div');
+  const fetch = vi.fn();
+  vi.stubGlobal('fetch', fetch);
+  try {
+    renderData(host);
+    const file = { name: 'calls.jsonl', text: async () => [
+      'Sales: We could book you in.\nChatbot: Still there?\nCustomer:',
+      'Customer: I want a visit.\nSales rep: When?',
+      'Speaker A: Please send your fees.\nSpeaker B: Of course.'
+    ].map(conversation => JSON.stringify({ conversation })).join('\n') };
+    const input = host.querySelector<HTMLInputElement>('#d-file')!;
+    Object.defineProperty(input, 'files', { value: [file] });
+    await input.onchange!.call(input, new Event('change'));
+    host.querySelector<HTMLButtonElement>('#d-load')!.click();
+    expect(state.rows[0].inputError).toContain('Only sales or chatbot');
+    expect(state.rows[1].anonymised).toBe('user : I want a visit.\nbot : When?');
+    expect(state.rows[2].anonymised).toBe('speaker 1 : Please send your fees.\nspeaker 2 : Of course.');
+    expect(host.querySelector('#d-speaker-note')?.textContent).toContain('(1) · 3');
+    host.querySelector<HTMLInputElement>('#d-limit')!.value = '1';
+    host.querySelector<HTMLButtonElement>('#d-load')!.click();
+    expect(host.querySelector<HTMLElement>('#d-speaker-note')!.hidden).toBe(true);
+    renderScoring(host);
+    host.querySelector<HTMLButtonElement>('#s-run')!.click();
+    await vi.waitFor(() => expect(state.results.map(r => r.status)).toEqual(['invalid']));
+    expect(fetch).not.toHaveBeenCalled();
+  } finally {
+    Object.assign(state, original);
+    vi.unstubAllGlobals();
+  }
+});
+
 it('validates structured messages and CSV records and keeps empty rows without provider calls', async () => {
   const original = { ...state };
   const host = document.createElement('div');

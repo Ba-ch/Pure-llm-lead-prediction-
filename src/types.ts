@@ -1,6 +1,7 @@
 /** Public types shared by UI, logic and tests. */
 
-export type Role = 'bot' | 'user';
+// A numbered speaker is consistent within a transcript but has no assigned side.
+export type Role = 'bot' | 'user' | 'unattributed' | `speaker ${number}`;
 export interface Turn { role: Role; content: string; }
 
 export type ClassName = 'cold' | 'warm' | 'hot';

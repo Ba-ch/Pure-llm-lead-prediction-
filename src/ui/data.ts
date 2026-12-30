@@ -112,6 +112,8 @@ export function renderData(host: HTMLElement, openResults?: () => void): void {
 
       <div id="d-preview" class="panel" style="display:none">
         <h3 data-ui-fr="Aperçu de l’anonymisation (3 premières lignes)">Anonymization preview (first 3 rows)</h3>
+        <p data-ui-fr="Dans le texte envoyé au modèle, « user » désigne le client et « bot » le commercial, le conseiller ou le chatbot.">In the text sent to the model, “user” means the customer and “bot” means the salesperson, agent or chatbot.</p>
+        <p id="d-speaker-note" class="status warn" role="status" hidden></p>
         <div id="d-preview-body"></div>
       </div>
 
@@ -372,13 +374,21 @@ export function renderData(host: HTMLElement, openResults?: () => void): void {
     state.anon = { ...DEFAULT_ANON, customPatterns: patterns };
     state.synonyms = synonyms;
     state.limitN = limitN;
+    const contextualRows: number[] = [];
     const rows: DataRow[] = rawRows.map((r, i) => {
       const cell = r[colT];
       let turns: ReturnType<typeof conversationTurns>;
       let inputError: string | undefined;
       try {
         turns = conversationTurns(cell);
-        if (!turns.some(t => t.content.trim())) inputError = 'Empty conversation.';
+        const messages = turns.filter(t => t.content.trim());
+        if (!messages.length) inputError = 'Empty conversation.';
+        else if (messages.every(t => t.role === 'bot')) {
+          inputError = text('Only sales or chatbot messages found. Add a customer message before scoring.',
+            'Seuls des messages du conseiller ou du chatbot ont été détectés. Ajoutez un message du client avant l’évaluation.');
+        } else if (messages.some(t => t.role !== 'bot' && t.role !== 'user')) {
+          contextualRows.push(i + 1);
+        }
       } catch (error) {
         inputError = (error as Error).message;
         turns = [];
@@ -414,6 +424,14 @@ export function renderData(host: HTMLElement, openResults?: () => void): void {
     }
 
     // Anonymization preview
+    const note = $('d-speaker-note');
+    note.hidden = !contextualRows.length;
+    if (contextualRows.length) {
+      const examples = contextualRows.slice(0, 10).join(', ') + (contextualRows.length > 10 ? '…' : '');
+      setInterfaceLabel(note,
+        `Rows with unclear speaker roles (${contextualRows.length}) · ${examples}. The default prompts infer roles from context during scoring. For greater certainty, label the speakers in your file and reload it.`,
+        `Lignes avec des rôles incertains (${contextualRows.length}) · ${examples}. Les prompts par défaut déduisent les rôles du contexte lors de l’évaluation. Pour lever le doute, précisez les rôles dans le fichier et rechargez-le.`);
+    }
     const first3 = rows.slice(0, 3);
     previewBody.innerHTML = first3.map(r =>
       `<details open><summary>Row ${r.id}</summary>

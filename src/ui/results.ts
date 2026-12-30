@@ -101,7 +101,9 @@ function showConversation(dialog: HTMLDialogElement, row: RowResult): void {
       const item = document.createElement('li');
       const role = document.createElement('strong');
       if (turn.role === 'bot') setInterfaceLabel(role, 'Agent / chatbot', 'Conseiller / chatbot');
-      else role.textContent = 'Prospect';
+      else if (turn.role === 'user') setInterfaceLabel(role, 'Customer / prospect', 'Client / prospect');
+      else if (turn.role === 'unattributed') setInterfaceLabel(role, 'Unattributed text', 'Texte sans attribution');
+      else setInterfaceLabel(role, turn.role.replace('speaker', 'Speaker'), turn.role.replace('speaker', 'Intervenant'));
       const message = document.createElement('p');
       message.textContent = turn.content;
       item.append(role, message);
