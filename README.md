@@ -1,7 +1,9 @@
-# Scoring d'intention commerciale par logprobs
+# ConversaScore
 
-Application web statique qui évalue la motivation d’un prospect à passer à l’action
-dans une conversation `bot:` / `user:`. Les deux prompts en anglais déduisent le
+ConversaScore évalue la motivation d’un prospect à passer à l’action à partir d’une
+conversation écrite ou transcrite. L’application accepte par exemple les échanges
+avec un chatbot, les transcriptions d’appels, les fils d’e-mails et les SMS.
+Les deux prompts en anglais déduisent le
 domaine et l’objectif de chaque échange, quelle que soit la langue de la conversation.
 Ils suivent les objections, les hésitations et les engagements du prospect au fil des
 messages. Chaque méthode donne une seule évaluation de sa motivation en fin d’échange.

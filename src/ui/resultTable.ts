@@ -1,5 +1,6 @@
 import { CLASSES, type ClassName, type RowResult } from '../types';
 import { addFormHelp, columnHeader, fieldLabel } from './help';
+import { setInterfaceLabel } from './language';
 
 export const classOptions = CLASSES.map(c => `<option value="${c}">${c}</option>`).join('');
 
@@ -14,12 +15,12 @@ export function selectFilter(id: string, label: string, options: string): string
 export function pagedTable(fields: string[], prefix = 'r'): string {
   return `<nav class="result-navigation" aria-label="Results pages">
       <span id="${prefix}-range" role="status"></span>
-      <label for="${prefix}-size">Rows per page</label>
+      <label for="${prefix}-size" data-ui-fr="Lignes par page">Rows per page</label>
       <select id="${prefix}-size"><option>10</option><option selected>25</option><option>50</option><option>100</option></select>
       <button id="${prefix}-first" class="secondary" aria-label="First page">«</button>
-      <button id="${prefix}-prev" class="secondary">Previous</button>
+      <button id="${prefix}-prev" class="secondary" data-ui-fr="Précédent">Previous</button>
       <span id="${prefix}-page" aria-live="polite"></span>
-      <button id="${prefix}-next" class="secondary">Next</button>
+      <button id="${prefix}-next" class="secondary" data-ui-fr="Suivant">Next</button>
       <button id="${prefix}-last" class="secondary" aria-label="Last page">»</button>
     </nav>
     <div class="table-wrap" id="${prefix}-table">
@@ -79,13 +80,13 @@ export function mountResultTable(
   const predictionColumns = fields.indexOf('finalClass') - fields.indexOf('score');
   host.innerHTML = `
     <div class="filter-actions">
-      <button type="button" class="secondary" id="r-toggle-filters" aria-controls="r-filters" aria-expanded="true">Hide filters</button>
+      <button type="button" class="secondary" id="r-toggle-filters" aria-controls="r-filters" aria-expanded="true" data-ui-fr="Masquer les filtres">Hide filters</button>
       <span id="r-active-filters" role="status"></span>
-      <button type="button" class="secondary" id="r-clear">Clear filters</button>
+      <button type="button" class="secondary" id="r-clear" data-ui-fr="Effacer les filtres">Clear filters</button>
     </div>
     <form id="r-filters" class="result-filters" aria-label="Filter results">
       <div class="result-search">
-        <label for="r-search">Search results</label>
+        <label for="r-search" data-ui-fr="Rechercher dans les résultats">Search results</label>
         <input id="r-search" type="search" placeholder="Row ID or conversation text" />
       </div>
       ${selectFilter('r-status', 'Status', '<option value="ok">Scored</option><option value="invalid">Invalid</option><option value="invalid_output">Invalid output</option><option value="error">Error</option>')}
@@ -154,7 +155,8 @@ export function mountResultTable(
   toggle.onclick = () => {
     form.hidden = !form.hidden;
     toggle.setAttribute('aria-expanded', String(!form.hidden));
-    toggle.textContent = form.hidden ? 'Show filters' : 'Hide filters';
+    setInterfaceLabel(toggle, form.hidden ? 'Show filters' : 'Hide filters',
+      form.hidden ? 'Afficher les filtres' : 'Masquer les filtres');
   };
   form.onsubmit = event => event.preventDefault();
   form.oninput = event => { if (event.target instanceof HTMLInputElement) applyFilters(); };

@@ -27,8 +27,12 @@ html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); f
 #app { min-height: 100vh; display: flex; flex-direction: column; }
 
 header { padding: 12px 20px; border-bottom: 1px solid var(--border); background: var(--panel); display: flex; flex-wrap: wrap; gap: 10px 16px; justify-content: space-between; align-items: center; }
-header h1 { margin: 0; font-size: 16px; font-weight: 600; display: flex; align-items: center; gap: 9px; }
-.lab-icon { flex: none; font-size: 22px; line-height: 1; }
+header h1 { margin: 0; font-size: 16px; font-weight: 600; }
+#app-subtitle { margin: 3px 0 0; color: var(--muted); font-size: 13px; }
+.header-controls { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.language-control { display: flex; align-items: center; gap: 6px; }
+.language-control label { margin: 0; }
+.language-control select { width: auto; }
 header .warn-badge { color: var(--warn); font-size: 12px; padding: 4px 10px; background: var(--panel-2); border-radius: 6px; border: 1px solid var(--border); }
 
 nav.tabs { display: flex; flex-wrap: wrap; border-bottom: 1px solid var(--border); background: var(--panel); padding: 0 20px; }

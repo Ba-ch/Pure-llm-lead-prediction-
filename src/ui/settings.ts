@@ -1,4 +1,5 @@
 import { addFormHelp, fieldLabel, helpIcon } from './help';
+import { setInterfaceLabel } from './language';
 /** Saved model connections and live verification of candidate token probabilities. */
 import { chatCompletion, connectionBaseUrl, listOllamaModels, ollamaEndpointInput, usesReasoningNone, validateLlmSettings, vertexEndpointInput, type ChatResponse } from '../llm';
 import { MAX_TOP_LOGPROBS, MIN_TOP_LOGPROBS, OLLAMA_BASE_URL, OPENAI_BASE_URL, PROVIDERS, vertexDefaultBaseUrl } from '../providers';
@@ -9,43 +10,43 @@ import { state } from './state';
 export function renderSettings(host: HTMLElement): void {
   host.innerHTML = `
     <section class="tab" data-tab="settings">
-      <h2>Model Configuration</h2>
+      <h2 data-ui-fr="Configuration du modèle">Model Configuration</h2>
       <div class="panel">
         <div class="status warn">Your browser sends conversations directly to the selected provider. Anonymize them in the Data tab before scoring.</div>
       </div>
       <div class="panel">
-        <label for="s-connection">Saved connection</label>
+        <label for="s-connection" data-ui-fr="Connexion enregistrée">Saved connection</label>
         <div class="row">
           <select id="s-connection"></select>
-          <button id="s-add" class="secondary shrink">Add connection</button>
+          <button id="s-add" class="secondary shrink" data-ui-fr="Ajouter une connexion">Add connection</button>
         </div>
         <div class="grid">
           <div>
-            <label for="s-provider">Provider</label>
+            <label for="s-provider" data-ui-fr="Fournisseur">Provider</label>
             <select id="s-provider"></select>
             <small id="s-provider-hint"></small>
           </div>
           <div>
-            <label for="s-model">Model name</label>
+            <label for="s-model" data-ui-fr="Nom du modèle">Model name</label>
             <input id="s-model" type="text" list="s-models" aria-describedby="s-model-hint" required />
             <datalist id="s-models"></datalist>
             <small id="s-model-hint"></small>
             <div id="s-ollama-models" hidden>
               <div class="row">
-                <label for="s-pulled-models" hidden>Locally pulled models</label>
+                <label for="s-pulled-models" hidden data-ui-fr="Modèles téléchargés">Locally pulled models</label>
                 <select id="s-pulled-models" aria-label="Locally pulled models" hidden></select>
-                <button id="s-load-models" class="secondary shrink">Load local models</button>
+                <button id="s-load-models" class="secondary shrink" data-ui-fr="Charger les modèles locaux">Load local models</button>
               </div>
               <small id="s-model-list-status" role="status"></small>
             </div>
           </div>
           <div>
-            <label id="s-url-label" for="s-url">Base URL</label>
+            <label id="s-url-label" for="s-url" data-ui-fr="URL de base">Base URL</label>
             <input id="s-url" type="url" aria-describedby="s-url-hint" />
             <small id="s-url-hint"></small>
           </div>
           <div>
-            <label for="s-top">Top log probabilities for Method 2 and connection tests</label>
+            <label for="s-top" data-ui-fr="Probabilités candidates pour la méthode 2 et le test de connexion">Top log probabilities for Method 2 and connection tests</label>
             <input id="s-top" type="number" min="${MIN_TOP_LOGPROBS}" max="${MAX_TOP_LOGPROBS}" step="1" required />
             <small>Method 1 always requests 20 candidates.</small>
             <small>Request 10–20 candidates. Scoring needs at least 10 usable candidates.</small>
@@ -54,17 +55,17 @@ export function renderSettings(host: HTMLElement): void {
         <div id="s-vertex" hidden>
           <div class="grid">
             <div>
-              <label for="s-project">Google Cloud project ID</label>
+              <label for="s-project" data-ui-fr="Identifiant du projet Google Cloud">Google Cloud project ID</label>
               <input id="s-project" type="text" />
             </div>
             <div>
-              <label for="s-location">Google Cloud location</label>
+              <label for="s-location" data-ui-fr="Emplacement Google Cloud">Google Cloud location</label>
               <input id="s-location" type="text" placeholder="global" />
             </div>
           </div>
         </div>
         <div id="s-credentials">
-          <label id="s-key-label" for="s-key">OpenAI API key</label>
+          <label id="s-key-label" for="s-key" data-ui-fr="Clé API OpenAI">OpenAI API key</label>
           <input id="s-key" type="password" autocomplete="off" />
           <small id="s-key-hint"></small>
           <div id="s-remember-box">
@@ -75,11 +76,11 @@ export function renderSettings(host: HTMLElement): void {
         </div>
         <p><small>Anthropic Claude is excluded because its API does not expose token log probabilities.</small></p>
         <details>
-          <summary>Advanced request settings</summary>
+          <summary data-ui-fr="Paramètres avancés des requêtes">Advanced request settings</summary>
           <p>${fieldLabel('temperature')} 0 · ${fieldLabel('max_tokens')} 1 · ${fieldLabel('logprobs')} enabled</p>
           <div class="grid">
             <div id="s-token-settings">
-              <label for="s-maxparam">Token limit parameter</label>
+              <label for="s-maxparam" data-ui-fr="Paramètre de limite de tokens">Token limit parameter</label>
               <select id="s-maxparam">
                 <option value="max_tokens">max_tokens</option>
                 <option value="max_completion_tokens">max_completion_tokens</option>
@@ -87,19 +88,19 @@ export function renderSettings(host: HTMLElement): void {
               <small id="s-automatic" hidden>Selected automatically for this OpenAI model.</small>
             </div>
             <div>
-              <label for="s-conc">Concurrency (parallel calls)</label>
+              <label for="s-conc" data-ui-fr="Nombre de requêtes simultanées">Concurrency (parallel calls)</label>
               <input id="s-conc" type="number" min="1" max="20" />
             </div>
             <div>
-              <label for="s-timeout">Timeout per call (ms)</label>
+              <label for="s-timeout" data-ui-fr="Délai par requête (ms)">Timeout per call (ms)</label>
               <input id="s-timeout" type="number" min="1000" step="1000" />
             </div>
           </div>
         </details>
         <div class="row">
-          <button id="s-test" class="secondary">Test Model &amp; Verify Logprobs</button>
-          <button id="s-save">Save and use</button>
-          <button id="s-clear" class="danger">Clear credential</button>
+          <button id="s-test" class="secondary" data-ui-fr="Tester le modèle et vérifier les logprobs">Test Model &amp; Verify Logprobs</button>
+          <button id="s-save" data-ui-fr="Enregistrer et utiliser">Save and use</button>
+          <button id="s-clear" class="danger" data-ui-fr="Effacer la clé">Clear credential</button>
         </div>
         <div id="s-status" role="status" aria-live="polite"></div>
         <div id="s-sample" class="table-wrap" hidden></div>
@@ -150,7 +151,8 @@ export function renderSettings(host: HTMLElement): void {
     let forcedParam: LlmSettings['maxTokensParam'] | undefined;
     if (provider === 'openai') {
       const custom = URL.canParse(url.value) && new URL(url.value).hostname !== 'api.openai.com';
-      $('s-key-label').textContent = custom ? 'Server API key (if required)' : 'OpenAI API key';
+      setInterfaceLabel($('s-key-label'), custom ? 'Server API key (if required)' : 'OpenAI API key',
+        custom ? 'Clé API du serveur (si nécessaire)' : 'Clé API OpenAI');
       $('s-key-hint').textContent = custom ? 'Leave blank if this server requires no key. Never send an OpenAI key to another server.' : 'Use your OpenAI API key.';
       $('s-url-hint').textContent = custom ? 'For vLLM, use the base URL ending in /v1. Use HTTPS or a local tunnel for remote servers.' : '';
     }
@@ -183,10 +185,10 @@ export function renderSettings(host: HTMLElement): void {
     $('s-ollama-models').hidden = !ollama;
     $('s-token-settings').hidden = provider !== 'openai';
     if (vertex) {
-      $('s-key-label').textContent = 'Google Cloud OAuth access token';
+      setInterfaceLabel($('s-key-label'), 'Google Cloud OAuth access token', 'Jeton OAuth Google Cloud');
       $('s-key-hint').textContent = 'Paste a short-lived token from gcloud auth print-access-token.';
     }
-    $('s-url-label').textContent = ollama ? 'Ollama base URL' : 'Base URL';
+    setInterfaceLabel($('s-url-label'), ollama ? 'Ollama base URL' : 'Base URL', ollama ? 'URL de base Ollama' : 'URL de base');
     $('s-url-hint').textContent = vertex ? 'Leave blank to use the Google endpoint for this location.' :
       ollama ? 'Use the native Ollama URL. For /v1/chat/completions, choose OpenAI.' : '';
     url.placeholder = ollama ? OLLAMA_BASE_URL : OPENAI_BASE_URL;

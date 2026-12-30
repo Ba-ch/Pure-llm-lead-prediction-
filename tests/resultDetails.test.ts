@@ -453,7 +453,7 @@ describe('detailed scoring results', () => {
 
     buttons[0].click();
     expect(dialog.showModal).toHaveBeenCalledTimes(1);
-    expect(Array.from(dialog.querySelectorAll('li strong'), element => element.textContent)).toEqual(['Bot', 'User']);
+    expect(Array.from(dialog.querySelectorAll('li strong'), element => element.textContent)).toEqual(['Agent / chatbot', 'Prospect']);
     expect(dialog.querySelector('li:last-child p')?.textContent).toBe('Please send a quote to [EMAIL].\nI need "two", please.');
     expect(original.hidden).toBe(false);
     expect(original.querySelector('pre')?.textContent).toBe(originalText);

@@ -10,6 +10,7 @@ import { methodDetails } from './methodDetails';
 import { parseConversation } from '../parse';
 import { downloadDictionary, downloadResultsCsv } from '../resultExport';
 import { state } from './state';
+import { setInterfaceLabel } from './language';
 
 export function renderResults(host: HTMLElement): void {
   if (state.predictions) return renderPredictions(host, state.predictions);
@@ -17,11 +18,11 @@ export function renderResults(host: HTMLElement): void {
   const groups = groupRuns(sets);
   const current = groups.at(-1);
   if (!current) {
-    host.innerHTML = '<section class="tab" data-tab="results"><h2>Results</h2><p>Import existing predictions in Data or run scoring first.</p></section>';
+    host.innerHTML = '<section class="tab" data-tab="results"><h2 data-ui-fr="Résultats">Results</h2><p data-ui-fr="Importez des prédictions dans Données ou lancez une évaluation.">Import existing predictions in Data or run scoring first.</p></section>';
     return;
   }
   host.innerHTML = `<section class="tab" data-tab="results">
-    <h2>Results</h2>
+    <h2 data-ui-fr="Résultats">Results</h2>
     <div id="report-content"></div>
   </section>`;
   const peers = groups.filter(group => group.dataset === current.dataset);
@@ -32,12 +33,12 @@ function renderRun(host: HTMLElement, group: RunGroup, peers: RunGroup[]) {
   const rows = group.rows;
   host.innerHTML = `
       <details class="panel article-fold" open>
-        <summary>Conversation results</summary>
+        <summary data-ui-fr="Résultats par conversation">Conversation results</summary>
         <div id="r-weights"></div>
         <div class="row">
-          <button id="r-download">Download CSV</button>
-          <button id="r-download-details" class="secondary">Download detailed CSV</button>
-          <button id="r-dictionary" class="secondary">Data dictionary CSV</button>
+          <button id="r-download" data-ui-fr="Télécharger le CSV">Download CSV</button>
+          <button id="r-download-details" class="secondary" data-ui-fr="Télécharger le CSV détaillé">Download detailed CSV</button>
+          <button id="r-dictionary" class="secondary" data-ui-fr="Dictionnaire des données (CSV)">Data dictionary CSV</button>
           <span id="r-count" class="shrink" style="align-self:center;color:var(--muted)"></span>
         </div>
         <label class="checkbox-label">
@@ -49,7 +50,7 @@ function renderRun(host: HTMLElement, group: RunGroup, peers: RunGroup[]) {
       <dialog id="r-conversation" class="conversation-dialog" aria-labelledby="r-conversation-title">
         <div class="conversation-heading">
           <h3 id="r-conversation-title"></h3>
-          <form method="dialog"><button class="secondary" autofocus>Close</button></form>
+          <form method="dialog"><button class="secondary" autofocus data-ui-fr="Fermer">Close</button></form>
         </div>
         <h4>${fieldLabel('textAnonymised')}</h4>
         <div id="r-conversation-body"></div>
@@ -99,7 +100,8 @@ function showConversation(dialog: HTMLDialogElement, row: RowResult): void {
     for (const turn of turns) {
       const item = document.createElement('li');
       const role = document.createElement('strong');
-      role.textContent = turn.role === 'bot' ? 'Bot' : 'User';
+      if (turn.role === 'bot') setInterfaceLabel(role, 'Agent / chatbot', 'Conseiller / chatbot');
+      else role.textContent = 'Prospect';
       const message = document.createElement('p');
       message.textContent = turn.content;
       item.append(role, message);

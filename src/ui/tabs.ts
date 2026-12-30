@@ -1,7 +1,8 @@
 /** Tab navigation. */
+import { text } from './language';
 export type TabId = 'guide' | 'settings' | 'data' | 'scoring' | 'results' | 'comparison' | 'errors';
 export const TABS: { id: TabId; label: string }[] = [
-  { id: 'guide',    label: 'Guide d’utilisation' },
+  { id: 'guide',    label: 'User guide' },
   { id: 'settings', label: 'Settings' },
   { id: 'data',     label: 'Data' },
   { id: 'scoring',  label: 'Scoring' },
@@ -10,17 +11,29 @@ export const TABS: { id: TabId; label: string }[] = [
   { id: 'errors',   label: 'Errors' }
 ];
 
+const frenchTabs: Record<TabId, string> = {
+  guide: 'Guide d’utilisation', settings: 'Paramètres', data: 'Données', scoring: 'Évaluation',
+  results: 'Résultats', comparison: 'Comparaison des modèles', errors: 'Erreurs'
+};
+
+export function refreshTabLabels(host: HTMLElement): void {
+  for (const { id, label } of TABS) {
+    const button = host.querySelector<HTMLButtonElement>(`button[data-tab="${id}"]`);
+    if (button) button.textContent = text(label, frenchTabs[id]);
+  }
+}
+
 export function mountTabs(host: HTMLElement, onShow: (id: TabId) => void) {
   const nav = document.createElement('nav');
   nav.className = 'tabs';
   for (const t of TABS) {
     const b = document.createElement('button');
-    b.textContent = t.label;
     b.dataset.tab = t.id;
     b.onclick = () => showTab(t.id);
     nav.appendChild(b);
   }
   host.appendChild(nav);
+  refreshTabLabels(nav);
   function showTab(id: TabId): void {
     console.log('[Tabs] showTab called:', id);
     for (const btn of Array.from(nav.querySelectorAll('button'))) {

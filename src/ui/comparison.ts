@@ -6,6 +6,7 @@ import { comparisonClassPlot, comparisonCoveragePlot, comparisonPlot, matrixPlot
 import { figureCard } from './figureExport';
 import { renderTable } from './finalEvaluation';
 import { addFormHelp } from './help';
+import { setInterfaceLabel } from './language';
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', cls = '') {
   const node = document.createElement(tag);
@@ -24,12 +25,12 @@ function button(text: string, action: () => void, label = text) {
 
 export function renderComparison(host: HTMLElement): void {
   host.innerHTML = '<section class="tab" data-tab="comparison">' +
-    '<h2>Model comparison</h2><div class="panel">' +
-    '<label for="c-files">Add run CSVs</label><input id="c-files" type="file" multiple accept=".csv,text/csv" aria-describedby="c-hint">' +
-    '<p id="c-hint">Choose two or more conversation CSVs from Results for the same dataset. Detailed CSVs allow full text checks. Files stay in this browser.</p>' +
+    '<h2 data-ui-fr="Comparaison des modèles">Model comparison</h2><div class="panel">' +
+    '<label for="c-files" data-ui-fr="Ajouter les CSV des exécutions">Add run CSVs</label><input id="c-files" type="file" multiple accept=".csv,text/csv" aria-describedby="c-hint">' +
+    '<p id="c-hint" data-ui-fr="Choisissez au moins deux CSV du même jeu de données dans Résultats. Les CSV détaillés permettent de vérifier les textes. Les fichiers restent dans ce navigateur.">Choose two or more conversation CSVs from Results for the same dataset. Detailed CSVs allow full text checks. Files stay in this browser.</p>' +
     '<div id="c-files-errors" role="alert"></div><div id="c-runs"></div>' +
-    '<div class="article-title"><button id="c-compare" disabled>Compare runs</button>' +
-    '<button id="c-clear" class="secondary" disabled>Clear files</button><span role="status" id="c-status"></span></div>' +
+    '<div class="article-title"><button id="c-compare" disabled data-ui-fr="Comparer les exécutions">Compare runs</button>' +
+    '<button id="c-clear" class="secondary" disabled data-ui-fr="Retirer les fichiers">Clear files</button><span role="status" id="c-status"></span></div>' +
     '</div><div id="c-report"></div></section>';
   addFormHelp(host, { 'c-files': 'comparisonFiles' });
   const files = host.querySelector<HTMLInputElement>('#c-files')!;
@@ -173,6 +174,8 @@ function showComparison(host: HTMLElement, result: ModelComparison) {
   tableSection.setAttribute('aria-label', 'Comparison tables');
   const showCharts = button('Charts', () => setView(true));
   const showTables = button('Tables', () => setView(false));
+  setInterfaceLabel(showCharts, 'Charts', 'Graphiques');
+  setInterfaceLabel(showTables, 'Tables', 'Tableaux');
   showCharts.setAttribute('aria-controls', visualSection.id);
   showTables.setAttribute('aria-controls', tableSection.id);
   function setView(visuals: boolean) {
@@ -204,6 +207,7 @@ function showComparison(host: HTMLElement, result: ModelComparison) {
   const max = Math.max(1, ...results.flatMap(r => r.matrix.raw.flat()));
   let normalized = false;
   const toggle = button('Row-normalized', () => drawMatrices(!normalized));
+  setInterfaceLabel(toggle, 'Row-normalized', 'Pourcentages par ligne');
   toggle.setAttribute('aria-controls', 'c-matrices');
   charts.id = 'c-matrices';
   function drawMatrices(rowNormalized: boolean) {
@@ -240,6 +244,7 @@ function showComparison(host: HTMLElement, result: ModelComparison) {
         drawMatrices(!normalized);
         tableSection.querySelector<HTMLButtonElement>('[data-matrix]:not([hidden]) [data-normalize]')?.focus();
       });
+      setInterfaceLabel(normalizeTable, 'Row-normalized', 'Pourcentages par ligne');
       normalizeTable.dataset.normalize = '';
       bar.append(normalizeTable);
     }

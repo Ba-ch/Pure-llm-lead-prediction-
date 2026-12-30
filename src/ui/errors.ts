@@ -9,7 +9,7 @@ export function renderErrors(host: HTMLElement): void {
   if (state.predictions) return renderPredictionErrors(host, state.predictions);
   host.innerHTML = `
     <section class="tab" data-tab="errors">
-      <h2>Errors</h2>
+      <h2 data-ui-fr="Erreurs">Errors</h2>
       <div class="panel" id="e-filters">
         <div class="row">
           <label class="shrink" style="display:flex;align-items:center;gap:6px;margin:0;">

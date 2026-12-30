@@ -9,8 +9,8 @@ function editor(id: string, method: string, hint: string) {
   return `<details class="prompt-editor">
     <summary>${method} <span id="${id}-badge">Original</span></summary>
     <div class="prompt-toolbar">
-      <label for="${id}">System prompt</label>
-      <button type="button" class="secondary" id="${id}-reset">Restore original</button>
+      <label for="${id}" data-ui-fr="Prompt système">System prompt</label>
+      <button type="button" class="secondary" id="${id}-reset" data-ui-fr="Rétablir le prompt initial">Restore original</button>
     </div>
     <textarea id="${id}" lang="en" rows="16" aria-describedby="${id}-hint"></textarea>
     <small id="${id}-hint">${hint}</small>

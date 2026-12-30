@@ -16,11 +16,11 @@ export function mountFusionWeights(host: HTMLElement, rows: readonly RowResult[]
           <input id="r-weight-abc" type="number" min="0" max="1" step="any" required />
         </div>
         <div class="weight-slider">
-          <label for="r-weight-slider">Method 1 share</label>
+          <label for="r-weight-slider" data-ui-fr="Part de la méthode 1">Method 1 share</label>
           <input id="r-weight-slider" type="range" min="0" max="1" step="0.01" />
         </div>
-        <button type="submit" id="r-apply-weights">Apply weights</button>
-        <button type="button" id="r-reset-weights" class="secondary">Reset weights</button>
+        <button type="submit" id="r-apply-weights" data-ui-fr="Appliquer les poids">Apply weights</button>
+        <button type="button" id="r-reset-weights" class="secondary" data-ui-fr="Rétablir les poids">Reset weights</button>
       </div>
       <small>Weights add up to 1 and apply to neighboring classes across this run. Opposite classes stay in review. No new model calls.</small>
       <div role="status" id="r-weight-status"></div>

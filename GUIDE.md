@@ -1,6 +1,6 @@
-# Commercial Intent Scoring — Complete Guide
+# ConversaScore — User Guide
 
-This is a **100% static web application** that evaluates commercial intent (likelihood to purchase) in conversations using LLM logprobs.
+ConversaScore uses language model log probabilities to assess a prospect’s readiness to act at the end of a conversation. Both scoring methods consider changes in motivation and the context of the exchange. You can import chatbot conversations, phone call transcripts, email threads, SMS exchanges and other text conversations. Transcribe audio before importing it.
 
 ## Table of Contents
 
@@ -92,26 +92,27 @@ The app opens at **http://localhost:5173**
 **CSV or XLSX:**
 ```
 conversation,label
-"bot: Hello, how can I help?\nuser: I want to buy something","hot"
-"bot: What brings you here?\nuser: Just browsing","cold"
+"agent: Would you like to book a visit for Monday?
+user: Yes, please book the 2 pm slot.","hot"
+"bot: What brings you here?
+user: Just browsing","cold"
 ```
 
 **JSONL (one JSON object per line):**
 ```json
-{"conversation":"bot: Hello\nuser: Hi","label":"hot"}
+{"conversation":"agent: Would you like to book a visit for Monday?\nuser: Yes, please book the 2 pm slot.","label":"hot"}
 {"conversation":"bot: What brings you here?\nuser: Just browsing","label":"cold"}
 ```
 
 **Conversation format:**
-Inside the "conversation" column, use:
+Use one row per conversation. In the conversation cell, put each message on a new line, oldest first.
 ```
-bot: This is what the bot said
-user: This is what the user said
-bot: Bot response here
-user: User response here
+user: I work late. Do you have any evening classes?
+agent: We have a Tuesday class at 7 pm.
+user: That works for me. Please sign me up.
 ```
 
-Markers are **case-insensitive**: `BOT:`, `Bot:`, `AGENT:`, `ASSISTANT:` all work.
+Use `user:` for the prospect, `agent:` for a human representative and `bot:` for a chatbot.
 
 **Label values:**
 - `cold` (or synonyms: froid, 0)
@@ -281,7 +282,7 @@ Choose 10, 25, 50 or 100 rows per page. Both Results CSV downloads include all m
 
 ### Conversation Format
 
-The conversation column must use `bot:` and `user:` markers:
+For text conversations, mark each speaker at the start of a line. The app groups `agent:`, `assistant:` and `bot:` into one role and `user:`, `prospect:` and `client:` into the other.
 
 ```
 bot: Hello, I'm here to help you find a product.

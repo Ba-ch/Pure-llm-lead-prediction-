@@ -16,9 +16,9 @@ function browser(host: HTMLElement, file: PredictionFile, rows: PredictionRow[],
   const fields = ['id', ...(text ? ['importedText'] : []), 'savedPrediction', ...(label ? ['label', 'predictionMatch'] : [])];
   host.innerHTML = `
     <div class="row">
-      <div><label>Search results</label><input id="${prefix}-search" type="search" placeholder="Row ID or conversation text" /></div>
+      <div><label data-ui-fr="Rechercher dans les résultats">Search results</label><input id="${prefix}-search" type="search" placeholder="Row ID or conversation text" /></div>
       ${selectFilter(prefix + '-prediction', 'LLM prediction', classOptions + '<option value="review">Review</option><option value="missing">Missing</option>')}
-      <button type="button" class="secondary shrink">Download decisions CSV</button>
+      <button type="button" class="secondary shrink" data-ui-fr="Télécharger les décisions en CSV">Download decisions CSV</button>
     </div>
     <small>Filters apply to the table and CSV. The download omits conversation text.</small>
     ${pagedTable(fields, prefix)}`;
@@ -108,7 +108,7 @@ export function renderPredictions(host: HTMLElement, file: PredictionFile) {
   const totals = { Rows: rows.length, Coverage: percent(classified / rows.length), Cold: counts.cold,
     Warm: counts.warm, Hot: counts.hot, Review: counts.review, Missing: counts.missing };
   host.innerHTML = `<section class="tab" data-tab="results">
-    <h2>Imported LLM predictions</h2>
+    <h2 data-ui-fr="Prédictions du modèle importées">Imported LLM predictions</h2>
     <p class="article-identity"></p>
     <div class="article-totals">${Object.entries(totals).map(([key, value]) =>
       `<div><span>${key}</span><strong>${value}</strong></div>`).join('')}</div>
@@ -126,7 +126,7 @@ export function renderPredictionErrors(host: HTMLElement, file: PredictionFile) 
   const pairs = file.rows.filter(comparable);
   const errors = pairs.filter(row => row.prediction !== row.label);
   host.innerHTML = `<section class="tab" data-tab="errors">
-    <h2>Imported prediction errors</h2><p></p><div id="e-body"></div>
+    <h2 data-ui-fr="Erreurs des prédictions importées">Imported prediction errors</h2><p></p><div id="e-body"></div>
   </section>`;
   host.querySelector('p')!.textContent = pairs.length
     ? `Mismatches on ${errors.length} of ${pairs.length} rows with a prediction and human label.`

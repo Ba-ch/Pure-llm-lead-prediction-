@@ -42,20 +42,20 @@ export function refreshScoringRows(host: HTMLElement, refreshDetails = true): vo
 export function renderScoring(host: HTMLElement): void {
   host.innerHTML = `
     <section class="tab" data-tab="scoring">
-      <h2>Scoring</h2>
+      <h2 data-ui-fr="Évaluation">Scoring</h2>
 
       <div class="panel">
-        <h3>Prompts and options</h3>
+        <h3 data-ui-fr="Prompts et options">Prompts and options</h3>
         <div class="grid">
           <div>
-            <label>A/B/C order</label>
+            <label data-ui-fr="Ordre A/B/C">A/B/C order</label>
             <select id="s-order">
               <option value="abc">A=cold, B=warm, C=hot (default)</option>
               <option value="cba">C=cold, B=warm, A=hot (bias test)</option>
             </select>
           </div>
           <div>
-            <label for="s-bias-n">Position bias sample size (N)</label>
+            <label for="s-bias-n" data-ui-fr="Taille de l’échantillon pour le biais de position (N)">Position bias sample size (N)</label>
             <input id="s-bias-n" type="number" min="0" step="1" value="0" required />
             <small>Use 0 to skip the check. Each sampled row may need one extra call.</small>
           </div>
@@ -72,23 +72,23 @@ export function renderScoring(host: HTMLElement): void {
       </div>
 
       <div class="panel">
-        <h3>Execution</h3>
+        <h3 data-ui-fr="Exécution">Execution</h3>
         <div class="row">
           <div class="shrink">
-            <label for="s-row-limit">Rows to score</label>
+            <label for="s-row-limit" data-ui-fr="Lignes à évaluer">Rows to score</label>
             <input id="s-row-limit" type="number" min="1" step="1" placeholder="All loaded rows" aria-describedby="s-row-hint" />
           </div>
           <small id="s-row-hint" role="status"></small>
         </div>
         <div class="row">
-          <button id="s-run">Start scoring</button>
-          <button id="s-cancel" class="secondary" disabled>Cancel</button>
-          <button id="s-clear-cache" class="secondary">Clear cache</button>
-          <button id="s-export-csv" class="secondary">Export detailed CSV</button>
-          <button id="s-dictionary" class="secondary">Data dictionary CSV</button>
-          <button id="s-export" class="secondary">Export JSON</button>
+          <button id="s-run" data-ui-fr="Lancer l’évaluation">Start scoring</button>
+          <button id="s-cancel" class="secondary" disabled data-ui-fr="Annuler">Cancel</button>
+          <button id="s-clear-cache" class="secondary" data-ui-fr="Vider le cache">Clear cache</button>
+          <button id="s-export-csv" class="secondary" data-ui-fr="Exporter le CSV détaillé">Export detailed CSV</button>
+          <button id="s-dictionary" class="secondary" data-ui-fr="Dictionnaire des données (CSV)">Data dictionary CSV</button>
+          <button id="s-export" class="secondary" data-ui-fr="Exporter le JSON">Export JSON</button>
           <input id="s-import" data-help-key="importResults" type="file" accept=".json" hidden />
-          <button id="s-import-btn" class="secondary" type="button">Import JSON</button>
+          <button id="s-import-btn" class="secondary" type="button" data-ui-fr="Importer un JSON">Import JSON</button>
         </div>
         <label class="checkbox-label">
           <input id="s-include-original" type="checkbox" /> Include original conversation text in exports
@@ -102,7 +102,7 @@ export function renderScoring(host: HTMLElement): void {
 
       <div id="s-bias"></div>
       <div id="s-sample" class="panel" style="display:none">
-        <h3>Detail — first row</h3>
+        <h3 data-ui-fr="Détail de la première ligne">Detail — first row</h3>
         <div id="s-sample-body"></div>
       </div>
     </section>

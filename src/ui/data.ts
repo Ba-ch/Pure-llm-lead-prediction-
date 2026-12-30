@@ -1,4 +1,5 @@
 import { addFormHelp, fieldLabel } from './help';
+import { setInterfaceLabel, text } from './language';
 /** « Données » tab: import CSV/XLSX/JSONL, choose columns, preview anonymisation. */
 import Papa from 'papaparse';
 import * as XLSX from 'xlsx';
@@ -52,43 +53,43 @@ async function readFile(file: File): Promise<ParsedTable> {
 export function renderData(host: HTMLElement, openResults?: () => void): void {
   host.innerHTML = `
     <section class="tab" data-tab="data">
-      <h2>Data</h2>
+      <h2 data-ui-fr="Données">Data</h2>
       <div class="panel">
-        <h3>Import file</h3>
+        <h3 data-ui-fr="Importer un fichier">Import file</h3>
         <div id="d-mode" role="radiogroup" aria-label="Import mode">
-          <label><input id="d-score" type="radio" name="data-mode" checked /> Prepare conversations for scoring</label>
-          <label><input id="d-offline" type="radio" name="data-mode" /> View existing LLM predictions <small>No API calls</small></label>
+          <label><input id="d-score" type="radio" name="data-mode" checked /> <span data-ui-fr="Préparer les conversations à évaluer">Prepare conversations for scoring</span></label>
+          <label><input id="d-offline" type="radio" name="data-mode" /> <span data-ui-fr="Afficher les prédictions existantes">View existing LLM predictions</span> <small data-ui-fr="Aucun appel API">No API calls</small></label>
         </div>
         <div class="row">
-          <div><label>CSV, Excel, JSONL or saved scoring JSON</label><input id="d-file" type="file" accept=".csv,.xlsx,.xls,.jsonl,.json" /></div>
+          <div><label data-ui-fr="CSV, Excel, JSONL ou résultats JSON enregistrés">CSV, Excel, JSONL or saved scoring JSON</label><input id="d-file" type="file" accept=".csv,.xlsx,.xls,.jsonl,.json" /></div>
         </div>
-        <p id="d-offline-hint" hidden>Choose the column with your model’s predictions. Add a separate human label column for evaluation. Conversation text is optional.</p>
-        <p id="d-json-hint" hidden>Saved scoring results detected. The app will rebuild the full report locally from the saved probabilities.</p>
+        <p id="d-offline-hint" hidden data-ui-fr="Choisissez la colonne des prédictions du modèle. Pour l’évaluation, ajoutez une colonne distincte d’annotations humaines. Le texte des conversations est facultatif.">Choose the column with your model’s predictions. Add a separate human label column for evaluation. Conversation text is optional.</p>
+        <p id="d-json-hint" hidden data-ui-fr="Résultats enregistrés détectés. L’application reconstruit le rapport localement à partir des probabilités enregistrées.">Saved scoring results detected. The app will rebuild the full report locally from the saved probabilities.</p>
         <div id="d-columns" style="display:none">
           <div class="grid" id="d-fields">
-            <div><label id="d-text-label">Conversation column</label><select id="d-col-text"></select></div>
-            <div hidden><label>LLM prediction column</label><select id="d-col-prediction"></select></div>
-            <div><label>Human label column (optional)</label><select id="d-col-label"><option value="">—</option></select></div>
-            <div hidden><label>Row ID column (optional)</label><select id="d-col-id"></select></div>
-            <div><label>Limit to first N rows (empty = all)</label><input id="d-limit" type="number" min="1" /></div>
+            <div><label id="d-text-label" data-ui-fr="Colonne des conversations">Conversation column</label><select id="d-col-text"></select></div>
+            <div hidden><label data-ui-fr="Colonne des prédictions du modèle">LLM prediction column</label><select id="d-col-prediction"></select></div>
+            <div><label data-ui-fr="Colonne des annotations humaines (facultative)">Human label column (optional)</label><select id="d-col-label"><option value="">—</option></select></div>
+            <div hidden><label data-ui-fr="Colonne des identifiants (facultative)">Row ID column (optional)</label><select id="d-col-id"></select></div>
+            <div><label data-ui-fr="Limiter aux N premières lignes (vide = toutes)">Limit to first N rows (empty = all)</label><input id="d-limit" type="number" min="1" /></div>
           </div>
         </div>
       </div>
 
       <div class="panel" id="d-anon">
-        <h3>Anonymization before sending</h3>
+        <h3 data-ui-fr="Anonymisation avant envoi">Anonymization before sending</h3>
         <p>Emails, phone numbers and likely names are masked locally before scoring.
           Name detection can miss names or mask other words. Check the preview and add patterns for your data.</p>
         <div>
-          <label>Custom regex patterns (one per line)</label>
+          <label data-ui-fr="Expressions régulières personnalisées (une par ligne)">Custom regex patterns (one per line)</label>
           <textarea id="d-anon-custom" rows="3" placeholder="\\bcustomer number \\d+\\b"></textarea>
           <div id="d-anon-regex-err"></div>
         </div>
       </div>
 
       <div class="panel" id="d-mapping">
-        <h3 id="d-mapping-title">Human label mapping</h3>
-        <p id="d-syn-help">Enter comma-separated labels for each class. Matching ignores capitalization and spaces. Clear a field to restore its default labels.</p>
+        <h3 id="d-mapping-title" data-ui-fr="Correspondance des annotations humaines">Human label mapping</h3>
+        <p id="d-syn-help" data-ui-fr="Saisissez les annotations de chaque classe en les séparant par des virgules. La correspondance ignore la casse et les espaces. Effacez un champ pour retrouver ses valeurs par défaut.">Enter comma-separated labels for each class. Matching ignores capitalization and spaces. Clear a field to restore its default labels.</p>
         <div class="grid">
           <div><label for="d-syn-cold">Cold</label><input id="d-syn-cold" type="text" aria-describedby="d-syn-help" /></div>
           <div><label for="d-syn-warm">Warm</label><input id="d-syn-warm" type="text" aria-describedby="d-syn-help" /></div>
@@ -100,17 +101,17 @@ export function renderData(host: HTMLElement, openResults?: () => void): void {
       </div>
 
       <div class="row">
-        <button id="d-load">Load / refresh</button>
+        <button id="d-load" data-ui-fr="Charger ou actualiser">Load / refresh</button>
         <span id="d-count" class="shrink" style="align-self:center;color:var(--muted);"></span>
       </div>
 
       <div id="d-dist" class="panel" style="display:none">
-        <h3>Label distribution</h3>
+        <h3 data-ui-fr="Répartition des annotations">Label distribution</h3>
         <div id="d-dist-body"></div>
       </div>
 
       <div id="d-preview" class="panel" style="display:none">
-        <h3>Anonymization preview (first 3 rows)</h3>
+        <h3 data-ui-fr="Aperçu de l’anonymisation (3 premières lignes)">Anonymization preview (first 3 rows)</h3>
         <div id="d-preview-body"></div>
       </div>
 
@@ -175,21 +176,29 @@ export function renderData(host: HTMLElement, openResults?: () => void): void {
     unmapped.replaceChildren();
     const column = colLabel.value;
     if (!table || !column) {
-      preview.textContent = table ? 'Select a human label column to preview its mapping.' : '';
+      setInterfaceLabel(preview, table ? 'Select a human label column to preview its mapping.' : '',
+        table ? 'Sélectionnez une colonne d’annotations humaines pour voir les correspondances.' : '');
       return;
     }
     const values = [...new Set(selectedRows().map(row => String(row[column] ?? '').trim()).filter(Boolean))];
     try {
       const { labels } = normaliseLabels(values, readSynonyms());
-      const entries = values.slice(0, 20).map((value, index) => `“${value}” → ${labels[index] ?? 'unmapped'}`);
-      if (values.length > entries.length) entries.push(`+${values.length - entries.length} more`);
-      preview.textContent = `${column} · ${entries.join(' · ') || 'No labels in the selected rows.'}`;
+      function mappingSummary(unmappedLabel: string, more: string, empty: string) {
+        const entries = values.slice(0, 20).map((value, index) => `“${value}” → ${labels[index] ?? unmappedLabel}`);
+        if (values.length > entries.length) entries.push(`+${values.length - entries.length} ${more}`);
+        return `${column} · ${entries.join(' · ') || empty}`;
+      }
+      setInterfaceLabel(preview, mappingSummary('unmapped', 'more', 'No labels in the selected rows.'),
+        mappingSummary('non associé', 'autres', 'Aucune annotation dans les lignes sélectionnées.'));
       for (const [index, value] of values.entries()) {
         if (labels[index] || value.includes(',')) continue;
         const label = document.createElement('label');
-        label.textContent = `Assign “${value}” `;
+        const prompt = document.createElement('span');
+        setInterfaceLabel(prompt, `Assign “${value}” `, `Associer « ${value} » `);
+        label.append(prompt);
         const select = document.createElement('select');
         select.add(new Option('Choose a class', ''));
+        setInterfaceLabel(select.options[0], 'Choose a class', 'Choisir une classe');
         for (const name of CLASSES) select.add(new Option(name, name));
         select.onchange = () => {
           if (!select.value) return;
@@ -203,7 +212,8 @@ export function renderData(host: HTMLElement, openResults?: () => void): void {
         unmapped.append(label);
       }
     } catch (error) {
-      preview.textContent = (error as Error).message;
+      const message = (error as Error).message;
+      setInterfaceLabel(preview, message, message);
     }
   }
 
@@ -214,9 +224,12 @@ export function renderData(host: HTMLElement, openResults?: () => void): void {
     $('d-mapping').hidden = !!saved;
     $('d-offline-hint').hidden = !offline.checked || !!saved;
     $('d-json-hint').hidden = !saved;
-    $('d-load').textContent = local ? 'View results' : 'Load / refresh';
-    $('d-text-label').textContent = local ? 'Conversation column (optional)' : 'Conversation column';
-    $('d-mapping-title').textContent = local ? 'Prediction and human label mapping' : 'Human label mapping';
+    setInterfaceLabel($('d-load'), local ? 'View results' : 'Load / refresh',
+      local ? 'Afficher les résultats' : 'Charger ou actualiser');
+    setInterfaceLabel($('d-text-label'), local ? 'Conversation column (optional)' : 'Conversation column',
+      local ? 'Colonne des conversations (facultative)' : 'Colonne des conversations');
+    setInterfaceLabel($('d-mapping-title'), local ? 'Prediction and human label mapping' : 'Human label mapping',
+      local ? 'Correspondance des prédictions et des annotations' : 'Correspondance des annotations humaines');
     colPrediction.parentElement!.hidden = colId.parentElement!.hidden = !local;
     errors.replaceChildren();
     synError.replaceChildren();
@@ -237,7 +250,7 @@ export function renderData(host: HTMLElement, openResults?: () => void): void {
     }
     if (local) {
       const columns = suggestPredictionColumns(headers);
-      fill(colPrediction, 'Choose a column', columns.prediction);
+      fill(colPrediction, text('Choose a column', 'Choisir une colonne'), columns.prediction);
       fill(colId, 'Use row numbers', columns.id);
       fill(colText, '—', columns.text);
       fill(colLabel, '—', columns.label);
