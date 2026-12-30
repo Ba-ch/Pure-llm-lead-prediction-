@@ -8,7 +8,7 @@ export const OLLAMA_BASE_URL = 'http://localhost:11434';
 export const PROVIDERS = {
   openai: {
     name: 'OpenAI',
-    hint: 'Use the OpenAI API or an OpenAI-compatible Chat Completions endpoint that returns token probabilities.',
+    hint: 'Use OpenAI or a compatible Chat Completions server such as vLLM. The model must return token probabilities.',
     models: {
       'gpt-4.1': 'Single-pass token probabilities and a direct replacement for GPT-4o. OpenAI has announced its retirement.',
       'gpt-4.1-mini': 'Fast, low-cost classification and 1–9 intent scoring. OpenAI has announced its retirement.',

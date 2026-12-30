@@ -2,7 +2,7 @@ import { parseComparisonCsv, type ComparisonRun } from '../comparisonCsv';
 import { comparisonCsv, comparisonManuscript, comparisonReport } from '../comparisonReport';
 import { downloadBlob } from '../csv';
 import { compareRuns, type ModelComparison } from '../modelComparison';
-import { comparisonPlot, matrixPlot } from './evaluationFigures';
+import { comparisonClassPlot, comparisonCoveragePlot, comparisonPlot, matrixPlot } from './evaluationFigures';
 import { figureCard } from './figureExport';
 import { renderTable } from './finalEvaluation';
 import { addFormHelp } from './help';
@@ -162,10 +162,52 @@ function showComparison(host: HTMLElement, result: ModelComparison) {
   host.replaceChildren(head, totals);
   for (const warning of warnings) host.append(element('p', warning, 'status warn'));
 
+  const viewControls = element('div', '', 'article-title');
+  viewControls.setAttribute('role', 'group');
+  viewControls.setAttribute('aria-label', 'Comparison view');
+  const visualSection = element('section');
+  visualSection.id = 'c-visuals';
+  visualSection.setAttribute('aria-label', 'Comparison charts');
+  const tableSection = element('section');
+  tableSection.id = 'c-tables';
+  tableSection.setAttribute('aria-label', 'Comparison tables');
+  const showCharts = button('Charts', () => setView(true));
+  const showTables = button('Tables', () => setView(false));
+  showCharts.setAttribute('aria-controls', visualSection.id);
+  showTables.setAttribute('aria-controls', tableSection.id);
+  function setView(visuals: boolean) {
+    visualSection.hidden = !visuals;
+    tableSection.hidden = visuals;
+    showCharts.setAttribute('aria-pressed', String(visuals));
+    showTables.setAttribute('aria-pressed', String(!visuals));
+  }
+  viewControls.append(showCharts, showTables);
+  host.append(viewControls, visualSection, tableSection);
+  setView(true);
+
+  const figures = element('div', '', 'comparison-figures');
+  const runNames = results.map(run => run.runName).join(' / ');
+  const plots = [
+    { figure: comparisonCoveragePlot(results), source: 'Uploaded runs', n: counts.uniqueIds }
+  ];
+  if (counts.compared) {
+    plots.unshift({ figure: comparisonPlot(results.map(run => run.shared), counts.compared, result.intervalLevel),
+      source: 'Final class', n: counts.compared });
+    plots.push({ figure: comparisonClassPlot(results, counts.compared), source: 'Final class', n: counts.compared });
+  }
+  for (const { figure, source, n } of plots) {
+    figures.append(figureCard(figure, { dataset: 'Model comparison', provider: source, model: runNames }, n));
+  }
+  visualSection.append(figures);
+
   const charts = element('div', '', 'comparison-matrices');
   const max = Math.max(1, ...results.flatMap(r => r.matrix.raw.flat()));
-  const toggle = button('Row-normalized', () => drawMatrices(toggle.getAttribute('aria-pressed') !== 'true'));
-  function drawMatrices(normalized: boolean) {
+  let normalized = false;
+  const toggle = button('Row-normalized', () => drawMatrices(!normalized));
+  toggle.setAttribute('aria-controls', 'c-matrices');
+  charts.id = 'c-matrices';
+  function drawMatrices(rowNormalized: boolean) {
+    normalized = rowNormalized;
     toggle.setAttribute('aria-pressed', String(normalized));
     const view = normalized ? 'normalized' : 'raw';
     charts.replaceChildren();
@@ -176,29 +218,35 @@ function showComparison(host: HTMLElement, result: ModelComparison) {
       card.prepend(element('h4', r.runName));
       charts.append(card);
     });
-    for (const node of host.querySelectorAll<HTMLElement>('[data-matrix]')) node.hidden = node.dataset.matrix !== view;
+    for (const node of tableSection.querySelectorAll<HTMLElement>('[data-matrix]')) {
+      node.hidden = node.dataset.matrix !== view;
+      node.querySelector('[data-normalize]')?.setAttribute('aria-pressed', String(normalized));
+    }
+  }
+  if (counts.compared) {
+    const title = element('div', '', 'article-title');
+    title.append(element('h3', 'Final class confusion matrices'), toggle);
+    visualSection.append(title, charts);
   }
   for (const table of report.tables) {
-    if (table.view === 'raw') {
-      const title = element('div', '', 'article-title');
-      title.append(element('h3', 'Final class confusion matrices'), toggle);
-      host.append(title, charts);
-    }
     const section = element('section', '', 'article-table');
     section.dataset.table = table.id;
     if (table.view) section.dataset.matrix = table.view;
     const bar = element('div', '', 'article-title');
     bar.append(element('h4', table.title), button('CSV', () =>
       downloadBlob('comparison-' + table.id + '.csv', comparisonCsv(report, table)), 'Download ' + table.title + ' CSV'));
+    if (table.view) {
+      const normalizeTable = button('Row-normalized', () => {
+        drawMatrices(!normalized);
+        tableSection.querySelector<HTMLButtonElement>('[data-matrix]:not([hidden]) [data-normalize]')?.focus();
+      });
+      normalizeTable.dataset.normalize = '';
+      bar.append(normalizeTable);
+    }
     const body = element('div', '', 'article-body');
     body.append(renderTable(table));
-    if (table.id === 'performance') {
-      const plot = comparisonPlot(results.map(r => r.shared), counts.compared, result.intervalLevel);
-      body.append(figureCard(plot, { dataset: 'Model comparison', provider: 'Final class',
-        model: results.map(r => r.runName).join(' / ') }, counts.compared));
-    }
     section.append(bar, body);
-    host.append(section);
+    tableSection.append(section);
   }
   if (counts.compared) drawMatrices(false);
   const methods = element('details', '', 'article-fold');

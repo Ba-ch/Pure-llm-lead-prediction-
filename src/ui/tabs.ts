@@ -1,6 +1,7 @@
 /** Tab navigation. */
-export type TabId = 'settings' | 'data' | 'scoring' | 'results' | 'comparison' | 'errors';
+export type TabId = 'guide' | 'settings' | 'data' | 'scoring' | 'results' | 'comparison' | 'errors';
 export const TABS: { id: TabId; label: string }[] = [
+  { id: 'guide',    label: 'Guide d’utilisation' },
   { id: 'settings', label: 'Settings' },
   { id: 'data',     label: 'Data' },
   { id: 'scoring',  label: 'Scoring' },
@@ -23,7 +24,10 @@ export function mountTabs(host: HTMLElement, onShow: (id: TabId) => void) {
   function showTab(id: TabId): void {
     console.log('[Tabs] showTab called:', id);
     for (const btn of Array.from(nav.querySelectorAll('button'))) {
-      btn.classList.toggle('active', btn.dataset.tab === id);
+      const active = btn.dataset.tab === id;
+      btn.classList.toggle('active', active);
+      if (active) btn.setAttribute('aria-current', 'page');
+      else btn.removeAttribute('aria-current');
     }
     // Important: Wait a tick before toggling section visibility so DOM is updated
     queueMicrotask(() => {

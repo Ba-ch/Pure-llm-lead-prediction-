@@ -145,7 +145,11 @@ After clicking "Load / refresh", you see:
 
 **Prompts:**
 
-The app uses **two system prompts**:
+Both English system prompts follow the prospect's motivation across the entire conversation, which can be in another language. Each prompt infers the domain and the prospect's goal from that row. It then identifies which actions advance the goal in that setting. A visit can be a meaningful commitment in housing, while a pilot can play that role in software procurement.
+
+The model updates its assessment after each user turn. An accepted booking survives a polite closing. A cancellation can reverse it, and a later decision to reschedule can restore it. Each method returns a single rating for the end of the exchange. The application makes no extra requests per turn.
+
+Try [12 fictional conversations](docs/examples/motivation.jsonl) in **Data** using `conversation` as the text column and `label` for the illustrative expected class. The three housing examples cover hesitation, acceptance and withdrawal. Use a separate labeled dataset to measure accuracy.
 
 1. **Method 1 (1-9 scale)**: Asks the LLM to score intent on a 1-9 scale in a **single token**
    - File: `src/prompts/v1.txt`

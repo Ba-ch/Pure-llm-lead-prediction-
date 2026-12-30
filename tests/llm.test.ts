@@ -1,3 +1,4 @@
+// @vitest-environment-options {"url":"https://scoring.test/project/"}
 import { describe, it, expect, vi } from 'vitest';
 import { chatCompletion, LlmError, listOllamaModels } from '../src/llm';
 import { digitDiagnostics, digitPrompt, requestDigit } from '../src/digitRequest';
@@ -98,8 +99,8 @@ describe('Method 1 requests', () => {
       expect(body).not.toHaveProperty('format');
     }
     const content = isVertex ? body.contents[0].parts[0].text : body.prompt;
-    expect(content).toContain('</conversation>\n\nRéponds uniquement par un seul caractère ASCII');
-    expect(content.endsWith('espaces, explication.')).toBe(true);
+    expect(content).toContain('</conversation>\n\nReturn exactly one ASCII digit from 1 to 9.');
+    expect(content.endsWith('Do not include spaces, punctuation, words or an explanation.')).toBe(true);
   });
 });
 
@@ -134,6 +135,26 @@ describe('chatCompletion', () => {
     expect(url).toBe('https://example.test/v1/chat/completions');
     expect(init.headers.authorization).toBe('Bearer sk-x');
     expect(JSON.parse(init.body)).toMatchObject({ model: 'm', max_tokens: 1, logprobs: true, top_logprobs: 20, temperature: 0 });
+  });
+
+  it('calls vLLM through a loopback relay with no API key and only one chat suffix', async () => {
+    const fake = vi.fn().mockResolvedValue(okResponse({ choices: [validChoice] }));
+    const chat = 'http://127.0.0.1:18000/v1/chat/completions';
+    await chatCompletion({ ...settings, baseUrl: chat, apiKey: '', model: 'Qwen/test' }, [], {}, fake);
+    const [url, init] = fake.mock.calls[0];
+    expect(url).toBe(chat);
+    expect(init.headers).toEqual({ 'content-type': 'application/json' });
+    expect(JSON.parse(init.body)).toMatchObject({ model: 'Qwen/test', logprobs: true, top_logprobs: 20 });
+  });
+
+  it('distinguishes remote HTTP mixed content from local network and CORS errors on HTTPS pages', async () => {
+    const fake = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
+    const run = (baseUrl: string) => chatCompletion({ ...settings, baseUrl, apiKey: '' }, [], {}, fake);
+    await expect(run('http://192.0.2.10:8000/v1')).rejects.toThrow('mixed content');
+    for (const host of ['127.0.0.1', 'localhost', '[::1]']) {
+      await expect(run(`http://${host}:18000/v1`)).rejects.toThrow(/https:\/\/scoring.test .*local network/);
+    }
+    await expect(run('https://models.test/v1')).rejects.toThrow('allow https://scoring.test in');
   });
 
   it('uses the one-token legacy parameter for the official GPT-4.1 mini endpoint', async () => {
@@ -233,6 +254,14 @@ describe('Vertex AI', () => {
 });
 
 describe('Local Ollama', () => {
+  it.each(['/v1', '/v1/chat/completions/', '/v1/chat/completions/api/generate'])('rejects a Chat Completions URL ending in %s before sending any request', async suffix => {
+    const baseUrl = 'http://192.0.2.10:8000' + suffix;
+    const fake = vi.fn();
+    await expect(chatCompletion({ ...ollama, baseUrl }, [], {}, fake)).rejects.toThrow('select OpenAI');
+    await expect(listOllamaModels(baseUrl, 1000, fake)).rejects.toThrow('select OpenAI');
+    expect(fake).not.toHaveBeenCalled();
+  });
+
   it('uses native generate and normalizes its candidate array without sending credentials', async () => {
     const fake = vi.fn().mockResolvedValue(okResponse({ response: '5', logprobs: [{ token: '5', top_logprobs: topLogprobs }] }));
     const result = await chatCompletion({ ...ollama, baseUrl: 'http://localhost:11435/api/generate/', topLogprobs: 19 }, [
@@ -243,7 +272,7 @@ describe('Local Ollama', () => {
     expect(init.headers.authorization).toBeUndefined();
     expect(JSON.parse(init.body)).toEqual({
       model: 'gemma3:4b', system: 'Reply with a digit', prompt: 'Choose 5', stream: false, think: false, logprobs: true, top_logprobs: 19,
-      options: { num_predict: 1, temperature: 0 }
+      keep_alive: '30m', options: { num_predict: 1, temperature: 0, num_ctx: 4096 }
     });
     expect(result).toMatchObject({ provider: 'ollama', model: 'gemma3:4b', generated_token: '5', top_logprobs: topLogprobs, topLogprobs });
   });

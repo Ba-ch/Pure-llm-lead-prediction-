@@ -31,10 +31,13 @@ async function load(name: string, content: string | ArrayBuffer) {
 beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn());
   open.mockClear();
+  // Radio buttons only dispatch change events while connected to the document.
+  document.body.append(data);
   renderData(data, open);
 });
 
 afterEach(() => {
+  data.remove();
   expect(fetch).not.toHaveBeenCalled();
   vi.unstubAllGlobals();
   Object.assign(state, initial);
@@ -89,6 +92,8 @@ it('evaluates saved decisions only on pairs, keeps missing rows, and shows the t
 it('validates the mapping before switching tabs, honors limits, and keeps live scoring independent', async () => {
   input('offline').click();
   await load('custom.jsonl', '{"messages":[{"role":"user","content":"Hi"}],"out":"Interested","label":2}\n{"out":"Other"}');
+  // Clear the suggested "label" column to exercise the missing-selection error.
+  input('col-prediction').value = '';
   input('load').click();
   expect(input('syn-error').textContent).toContain('LLM predictions');
   input('col-prediction').value = 'out';

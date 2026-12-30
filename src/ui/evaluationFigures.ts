@@ -2,6 +2,7 @@ import { fuseCascade } from '../fusion';
 import { decimal as formatNumber, missingClass, percent, rareNote } from '../articleConfig';
 import type { FinalEvaluation } from '../finalEvaluation';
 import { reliability } from '../metrics';
+import type { ModelComparison } from '../modelComparison';
 import { CLASSES, type RowResult } from '../types';
 
 export interface EvaluationFigure {
@@ -105,6 +106,28 @@ function bars(id: string, title: string, note: string, groups: Group[], proporti
     });
   });
   return figure(id, title, note, 510, top - 10, body);
+}
+
+export function comparisonCoveragePlot(results: ModelComparison['results']) {
+  return bars('comparison-coverage', 'Coverage by run', 'Share of rows assigned a final class.',
+    ([
+      { name: 'All uploaded rows', key: 'coverage', color: blue },
+      { name: 'Valid rows', key: 'validCoverage', color: teal },
+      { name: 'Matched conversations', key: 'matchedCoverage', color: violet }
+    ] as const).map(({ name, key, color }) => ({
+      name,
+      bars: results.map((run, i) => ({ name: 'R' + (i + 1), value: run[key], color }))
+    })), true);
+}
+
+export function comparisonClassPlot(results: ModelComparison['results'], n: number) {
+  return bars('comparison-class-f1', 'F1 by human label', `Shared labeled decisions · n = ${n}`,
+    CLASSES.map((cls, index) => ({
+      name: `${cls} · n = ${results[0].classes[index].support}`,
+      bars: results.map((run, i) => ({
+        name: 'R' + (i + 1), value: run.classes[index].f1, color: classColors[cls]
+      }))
+    })), true);
 }
 
 export function evaluationGraphs(r: FinalEvaluation) {

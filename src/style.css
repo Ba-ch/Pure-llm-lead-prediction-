@@ -26,8 +26,9 @@
 html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 14px; }
 #app { min-height: 100vh; display: flex; flex-direction: column; }
 
-header { padding: 12px 20px; border-bottom: 1px solid var(--border); background: var(--panel); display: flex; justify-content: space-between; align-items: center; }
-header h1 { margin: 0; font-size: 16px; font-weight: 600; }
+header { padding: 12px 20px; border-bottom: 1px solid var(--border); background: var(--panel); display: flex; flex-wrap: wrap; gap: 10px 16px; justify-content: space-between; align-items: center; }
+header h1 { margin: 0; font-size: 16px; font-weight: 600; display: flex; align-items: center; gap: 9px; }
+.lab-icon { flex: none; font-size: 22px; line-height: 1; }
 header .warn-badge { color: var(--warn); font-size: 12px; padding: 4px 10px; background: var(--panel-2); border-radius: 6px; border: 1px solid var(--border); }
 
 nav.tabs { display: flex; flex-wrap: wrap; border-bottom: 1px solid var(--border); background: var(--panel); padding: 0 20px; }
@@ -42,6 +43,16 @@ section.tab h2 { margin: 0 0 12px; font-size: 18px; }
 
 .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 16px; margin-bottom: 16px; }
 .panel h3 { margin: 0 0 12px; font-size: 14px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; }
+.guide { line-height: 1.55; }
+section.guide { max-width: 1020px; }
+.guide p { max-width: 76ch; }
+.guide-note { color: var(--muted); }
+.guide-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 16px 30px; padding-inline-start: 24px; }
+.guide-steps > li { margin: 0; }
+.guide-steps > li::marker { color: var(--accent); font-weight: 700; }
+.guide-steps h3 { color: var(--text); text-transform: none; letter-spacing: 0; }
+.guide-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.guide summary { cursor: pointer; font-weight: 600; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
 
 label { display: block; margin-bottom: 4px; font-size: 12px; color: var(--muted); }
@@ -257,7 +268,8 @@ pre { background: var(--panel-2); padding: 10px; border-radius: 6px; overflow-x:
 #c-status, #c-hint { font-size: 13px; color: var(--muted); }
 #c-report td { white-space: nowrap; }
 #c-report [data-table=sources] td { white-space: normal; min-width: 95px; max-width: 220px; overflow-wrap: anywhere; }
-.comparison-matrices { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+.comparison-figures, .comparison-matrices { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+.comparison-figures figure { width: min(100%, 540px); justify-self: center; }
 .comparison-matrices figure { width: min(100%, 410px); justify-self: center; }
 .comparison-matrices h4 { margin: 0 0 8px; overflow-wrap: anywhere; }
 @media (max-width: 640px) {

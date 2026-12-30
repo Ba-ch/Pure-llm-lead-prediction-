@@ -36,6 +36,14 @@ export function ollamaEndpointInput(baseUrl: string): string {
   return baseUrl.replace(/\/api(?:\/(?:generate|tags|version))?$/, '');
 }
 
+function ollamaServerUrl(baseUrl: string): string {
+  const server = ollamaEndpointInput(normalizeBaseUrl(baseUrl || OLLAMA_BASE_URL));
+  if (/\/v1(?:\/chat\/completions)?$/.test(server)) {
+    throw new LlmError('This URL uses the OpenAI-compatible API. For vLLM, select OpenAI and enter the base URL ending in /v1. For native Ollama, enter the server URL without /v1.', 'other');
+  }
+  return server;
+}
+
 /** Include the resource scope in saved URLs so the existing scoring cache distinguishes connections. */
 export function connectionBaseUrl(settings: LlmSettings): string {
   const provider = settings.provider ?? 'openai';
@@ -50,7 +58,7 @@ export function connectionBaseUrl(settings: LlmSettings): string {
     return `${versioned}/projects/${encodeURIComponent(project)}/locations/${location}`;
   }
   if (provider === 'ollama') {
-    return `${ollamaEndpointInput(normalizeBaseUrl(settings.baseUrl || OLLAMA_BASE_URL))}/api/generate`;
+    return `${ollamaServerUrl(settings.baseUrl)}/api/generate`;
   }
   return normalizeBaseUrl(settings.baseUrl).replace(/\/chat\/completions$/, '');
 }
@@ -117,6 +125,22 @@ function authenticationMessage(provider: LlmProvider): string {
   return 'The API key is invalid or lacks access to this model. Check the key and your project permissions.';
 }
 
+function connectionFailure(provider: LlmProvider, url: string): string {
+  const { hostname, protocol } = new URL(url);
+  const local = hostname === 'localhost' || hostname.endsWith('.localhost') || hostname === '[::1]' || /^127(?:\.\d+){3}$/.test(hostname);
+  const page = globalThis.location;
+  if (page?.protocol === 'https:' && protocol === 'http:' && !local) {
+    return 'This HTTPS page cannot normally call a remote HTTP API (mixed content). Use an HTTPS endpoint or an SSH tunnel to 127.0.0.1. Changing CORS alone will not fix mixed content.';
+  }
+  const origin = page?.origin ?? 'this app’s origin';
+  const permission = local && page?.protocol === 'https:' ? ' Check the browser’s local network permission.' : '';
+  if (provider === 'ollama') {
+    return `Cannot reach Ollama. Start the server, check its base URL and allow ${origin} in OLLAMA_ORIGINS.${permission}`;
+  }
+  const name = provider === 'openai' && !isOpenAI(url) ? 'the OpenAI-compatible server' : PROVIDERS[provider].name;
+  return `Cannot reach ${name}. Check the base URL and allow ${origin} in the server’s CORS settings.${permission}`;
+}
+
 async function requestJson<T>(
   provider: LlmProvider, url: string, timeoutMs: number, fetchFn: typeof fetch,
   { body, secret = '', retries = 0 }: { body?: object; secret?: string; retries?: number } = {}
@@ -166,10 +190,7 @@ async function requestJson<T>(
         throw new LlmError(`${PROVIDERS[provider].name} timed out after ${timeoutMs} ms. Check the endpoint or increase the timeout.`, 'timeout');
       }
       if (error instanceof TypeError) {
-        const message = provider === 'ollama'
-          ? 'Cannot reach Ollama. Start the server, check its base URL, and allow this app’s origin in OLLAMA_ORIGINS if the browser blocks the request.'
-          : `Cannot reach ${PROVIDERS[provider].name}. Check the base URL and ensure the endpoint allows requests from this browser.`;
-        throw new LlmError(message, 'cors');
+        throw new LlmError(connectionFailure(provider, url), 'cors');
       }
       throw new LlmError(`${PROVIDERS[provider].name} returned an unreadable response. ${error.message}`, 'other');
     } finally {
@@ -235,7 +256,7 @@ async function vertexCompletion(
 }
 
 export async function listOllamaModels(baseUrl: string, timeoutMs: number, fetchFn: typeof fetch = fetch): Promise<string[]> {
-  const endpoint = ollamaEndpointInput(normalizeBaseUrl(baseUrl || OLLAMA_BASE_URL));
+  const endpoint = ollamaServerUrl(baseUrl);
   const result = await requestJson<{ models?: { name?: string; model?: string }[] }>('ollama', `${endpoint}/api/tags`, timeoutMs, fetchFn);
   if (!Array.isArray(result?.models)) throw new LlmError('The Ollama base URL did not return a model list. Check that it points to the Ollama server.', 'other');
   const names = result.models.map(model => model?.name ?? model?.model).filter((name): name is string => typeof name === 'string' && name.length > 0);
@@ -253,27 +274,78 @@ async function oldOllamaVersion(baseUrl: string, timeoutMs: number, fetchFn: typ
   return undefined;
 }
 
-async function ollamaCompletion(
+/* ---------- Ollama (CPU-friendly settings, Ollama only) ---------- */
+
+/** Each request is independent (/api/generate is stateless), so this only bounds ONE prompt. */
+const OLLAMA_NUM_CTX = 4096;
+/** CPU-only inference is slow: never use less than 5 minutes, whatever the app settings say. */
+const OLLAMA_MIN_TIMEOUT_MS = 300_000;
+
+/** Keep the end of the prompt so it fits in the context window (about 3 characters per token). */
+function fitPrompt(prompt: string, numCtx: number, reservedTokens = 256): string {
+  const maxChars = Math.max(1000, (numCtx - reservedTokens) * 3);
+  return prompt.length > maxChars ? prompt.slice(-maxChars) : prompt;
+}
+
+/** Ollama on CPU handles one request at a time: queue them so each request's timeout only starts when it actually runs. */
+let ollamaQueue: Promise<unknown> = Promise.resolve();
+
+function runOllamaSequentially<T>(task: () => Promise<T>): Promise<T> {
+  const result = ollamaQueue.then(task, task);
+  ollamaQueue = result.catch(() => undefined); // a failure must not block the next request
+  return result;
+}
+
+async function ollamaCompletionNow(
   settings: LlmSettings, baseUrl: string, messages: ChatMessage[], count: number, opts: RequestOptions, fetchFn: typeof fetch
 ): Promise<AdapterResult> {
+  const timeoutMs = Math.max(settings.timeoutMs ?? 0, OLLAMA_MIN_TIMEOUT_MS);
   const system = messages.filter(m => m.role === 'system').map(m => m.content).join('\n\n');
   const turns = messages.filter(m => m.role !== 'system');
-  const prompt = turns.length === 1 ? turns[0].content : turns.map(m => `${m.role}: ${m.content}`).join('\n\n');
-  const body = {
-    model: settings.model, prompt, ...(system ? { system } : {}), stream: false, think: false,
-    logprobs: true, top_logprobs: count, options: { num_predict: opts.maxTokens ?? 1, temperature: opts.temperature ?? 0 }
+  const fullPrompt = turns.length === 1 ? turns[0].content : turns.map(m => `${m.role}: ${m.content}`).join('\n\n');
+  const prompt = fitPrompt(fullPrompt, OLLAMA_NUM_CTX);
+
+  const baseBody = {
+    model: settings.model,
+    prompt,
+    ...(system ? { system } : {}),
+    stream: false,
+    keep_alive: '30m', // keeps the model weights loaded, not any history
+    logprobs: true,
+    top_logprobs: count,
+    options: {
+      num_predict: opts.maxTokens ?? 1,
+      temperature: opts.temperature ?? 0,
+      num_ctx: OLLAMA_NUM_CTX
+    }
   };
+
   let raw: { response?: string; logprobs?: TokenPosition[]; done_reason?: string };
   try {
-    raw = await requestJson('ollama', baseUrl, settings.timeoutMs, fetchFn, { body, retries: opts.retries ?? 4 });
+    raw = await requestJson('ollama', baseUrl, timeoutMs, fetchFn,
+      { body: { ...baseBody, think: false }, retries: opts.retries ?? 1 });
   } catch (e) {
-    if (e instanceof LlmError && e.kind === 'nologprobs') await checkOllamaVersion(settings, baseUrl, fetchFn);
-    throw e;
+    const isContextError = e instanceof LlmError && /context length/i.test(e.message);
+    if (e instanceof LlmError && e.status === 400 && e.kind === 'other' && !isContextError) {
+      // Some versions or models reject "think": retry without it.
+      raw = await requestJson('ollama', baseUrl, timeoutMs, fetchFn,
+        { body: baseBody, retries: opts.retries ?? 1 });
+    } else {
+      if (e instanceof LlmError && e.kind === 'nologprobs') await checkOllamaVersion(settings, baseUrl, fetchFn);
+      throw e;
+    }
   }
+
   const first = raw?.logprobs?.[0];
   const candidates = validCandidates(first?.top_logprobs, 'logprob', count);
   if (!candidates.length) await checkOllamaVersion(settings, baseUrl, fetchFn);
   return { raw, content: raw?.response ?? '', token: first?.token, candidates, finishReason: raw?.done_reason };
+}
+
+function ollamaCompletion(
+  settings: LlmSettings, baseUrl: string, messages: ChatMessage[], count: number, opts: RequestOptions, fetchFn: typeof fetch
+): Promise<AdapterResult> {
+  return runOllamaSequentially(() => ollamaCompletionNow(settings, baseUrl, messages, count, opts, fetchFn));
 }
 
 async function checkOllamaVersion(settings: LlmSettings, baseUrl: string, fetchFn: typeof fetch): Promise<void> {

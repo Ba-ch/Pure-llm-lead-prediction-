@@ -67,10 +67,22 @@ describe('human labels in Data', () => {
       input.dispatchEvent(new Event('change'));
       await vi.waitFor(() => expect($('d-count').textContent).toContain('2 rows imported'));
       expect(host.querySelector('#d-col-label2')).toBeNull();
+      const column = $<HTMLSelectElement>('d-col-label');
+      expect(column.value).toBe('label');
+      expect($('d-label-preview').textContent).toContain('“Cold Lead” → cold');
+      column.value = 'label_2';
+      column.dispatchEvent(new Event('change'));
+      expect($('d-label-preview').textContent).toContain('“Unmapped value” → unmapped');
+      expect($('d-label-preview').textContent).not.toContain('Cold Lead');
+      column.value = 'label';
+      column.dispatchEvent(new Event('change'));
 
       $('d-load').click();
       expect($('d-errors').textContent).toContain('Ready to Buy');
-      $<HTMLInputElement>('d-syn-hot').value = 'hot lead, Ready to Buy';
+      const assignment = $<HTMLSelectElement>('d-unmapped-labels').querySelector('select')!;
+      assignment.value = 'hot';
+      assignment.dispatchEvent(new Event('change'));
+      expect($<HTMLInputElement>('d-syn-hot').value).toContain('Ready to Buy');
       $('d-load').click();
       expect($('d-count').textContent).toContain('2 rows ready for scoring');
       expect(state.rows.map(row => row.label)).toEqual(['cold', 'hot']);

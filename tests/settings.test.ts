@@ -84,6 +84,31 @@ describe('model connections', () => {
     expect(state.connection.settings.apiKey).toBe('');
   });
 
+  it('directs vLLM users to the OpenAI provider and saves a keyless connection', async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const $ = mount();
+    const changeProvider = (id: string) => {
+      const provider = $<HTMLSelectElement>('s-provider');
+      provider.value = id;
+      provider.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    const url = $<HTMLInputElement>('s-url');
+    changeProvider('ollama');
+    url.value = 'http://192.0.2.10:8000/v1/chat/completions';
+    $('s-load-models').click();
+    await vi.waitFor(() => expect($('s-model-list-status').textContent).toContain('select OpenAI'));
+    expect(fetch).not.toHaveBeenCalled();
+
+    changeProvider('openai');
+    url.value = 'http://127.0.0.1:18000/v1';
+    url.dispatchEvent(new Event('input', { bubbles: true }));
+    expect($('s-key-hint').textContent).toContain('Leave blank');
+    $<HTMLInputElement>('s-model').value = 'Qwen/test';
+    $('s-save').click();
+    expect(loadConnections()[0].settings).toMatchObject({ provider: 'openai', model: 'Qwen/test', baseUrl: url.value, apiKey: '' });
+  });
+
   it('updates provider fields, saves Vertex scope with a custom base URL, and loads Ollama tags', async () => {
     const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ models: [{ name: 'gemma3:4b' }] })));
     vi.stubGlobal('fetch', fetch);

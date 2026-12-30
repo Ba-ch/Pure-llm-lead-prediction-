@@ -1,7 +1,16 @@
 # Scoring d'intention commerciale par logprobs
 
-Application web 100 % statique qui évalue l'intention d'achat d'un prospect dans
-une conversation `bot:` / `user:`. Deux méthodes sont comparées :
+Application web statique qui évalue la motivation d’un prospect à passer à l’action
+dans une conversation `bot:` / `user:`. Les deux prompts en anglais déduisent le
+domaine et l’objectif de chaque échange, quelle que soit la langue de la conversation.
+Ils suivent les objections, les hésitations et les engagements du prospect au fil des
+messages. Chaque méthode donne une seule évaluation de sa motivation en fin d’échange.
+
+Le fichier [motivation.jsonl](docs/examples/motivation.jsonl) contient 12 exemples
+fictifs à importer dans **Data** avec les colonnes `conversation` et `label`.
+Les classes proposées illustrent le comportement attendu.
+
+L’application compare deux méthodes.
 
 1. **Méthode 1 (référence)** : une note **1-9** demandée en un seul token,
    avec une probabilité par classe obtenue en additionnant les probabilités des chiffres de chaque plage. La classe ayant le total le plus élevé est retenue et son pourcentage donne le score.
@@ -64,6 +73,49 @@ push sur `main` et publie `dist/` sur GitHub Pages. Il définit
 sous-chemin GitHub Pages. Pour un domaine personnalisé, laisser `VITE_BASE=/`.
 
 Activez GitHub Pages dans *Settings → Pages → Source : GitHub Actions*.
+
+## Utiliser vLLM sur une VM depuis GitHub Pages
+
+Pour une API `/v1/chat/completions`, sélectionnez **OpenAI** dans *Settings*.
+Le fournisseur *Local Ollama* utilise l’API native `/api/generate`.
+Une page HTTPS bloque les appels directs à une IP publique en HTTP
+([contenu mixte](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Mixed_content)).
+Autoriser l’origine dans CORS ne suffit pas à chiffrer le trajet jusqu’à la VM.
+
+### Connexion par SSH
+
+1. Limitez l’accès au port TCP 8000 dans Google Cloud. Vérifiez sur la VM que
+   `curl http://127.0.0.1:8000/v1/models` donne le nom exact du modèle.
+   [vLLM recommande d’isoler le service](https://docs.vllm.ai/en/latest/usage/security/).
+2. Sur le PC où se trouve le navigateur, ouvrez un tunnel avec votre compte SSH.
+   Remplacez `utilisateur@IP_VM` par votre destination et laissez la fenêtre ouverte.
+
+   ```sh
+   ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:18001:127.0.0.1:8000 utilisateur@IP_VM
+   ```
+
+   Avec [Google Cloud CLI](https://docs.cloud.google.com/sdk/gcloud/reference/compute/ssh)
+   configuré sur le PC, la commande équivalente est
+   `gcloud compute ssh NOM_VM --zone=ZONE --project=PROJET -- -N -L 127.0.0.1:18001:127.0.0.1:8000`.
+3. Dans un second terminal à la racine du projet, lancez `npm run vllm:proxy`.
+   Ce relais écoute uniquement sur `127.0.0.1:18000`. Il accepte les requêtes
+   JSON de `https://ba-ch.github.io` pour `POST /v1/chat/completions` et les
+   envoie au tunnel sur le port 18001. Il refuse les clés et ne transmet pas les cookies.
+4. Dans *Settings → Add connection*, choisissez **OpenAI** et entrez
+   `http://127.0.0.1:18000/v1` dans *Base URL*. Copiez le nom exact du modèle
+   dans *Model name*, laissez la clé vide et cliquez sur **Test Model & Verify Logprobs**.
+   Si le navigateur demande l’accès au réseau local, autorisez-le pour cette page.
+   Une fois le test réussi, cliquez sur **Save and use**.
+5. Utilisez **Ctrl+C** dans chaque terminal pour arrêter le relais et le tunnel.
+
+Pour tester uniquement le calcul fictif du bouton de vérification sur un serveur
+HTTP déjà accessible, lancez `npm run vllm:proxy -- http://IP_VM:8000` à la place
+des étapes 2 et 3. **Ce trajet vers la VM est en clair.** Réservez-le aux données
+fictives. Ne publiez pas le port 8000 pour effectuer ce test.
+
+Si vous disposez déjà d’une URL HTTPS protégée qui autorise
+`https://ba-ch.github.io` dans [la configuration CORS de vLLM](https://docs.vllm.ai/en/latest/cli/serve/),
+utilisez directement cette URL terminée par `/v1`, sans relais local.
 
 ## Sécurité de la clé API
 

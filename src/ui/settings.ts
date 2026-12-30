@@ -148,6 +148,12 @@ export function renderSettings(host: HTMLElement): void {
     $('s-model-hint').textContent = Object.hasOwn(hints, model.value.trim()) ? hints[model.value.trim()] : 'Choose a suggested model or enter a custom model ID.';
     if (provider === 'vertex_gemini') url.placeholder = vertexDefaultBaseUrl(location.value.trim());
     let forcedParam: LlmSettings['maxTokensParam'] | undefined;
+    if (provider === 'openai') {
+      const custom = URL.canParse(url.value) && new URL(url.value).hostname !== 'api.openai.com';
+      $('s-key-label').textContent = custom ? 'Server API key (if required)' : 'OpenAI API key';
+      $('s-key-hint').textContent = custom ? 'Leave blank if this server requires no key. Never send an OpenAI key to another server.' : 'Use your OpenAI API key.';
+      $('s-url-hint').textContent = custom ? 'For vLLM, use the base URL ending in /v1. Use HTTPS or a local tunnel for remote servers.' : '';
+    }
     if (provider === 'openai' && URL.canParse(url.value)) {
       if (usesReasoningNone(url.value, model.value.trim())) forcedParam = 'max_completion_tokens';
       else if (new URL(url.value).hostname === 'api.openai.com' && /^gpt-4\.1(?:-mini|-nano)?(?:-\d{4}-\d{2}-\d{2})?$/.test(model.value.trim())) forcedParam = 'max_tokens';
@@ -176,10 +182,13 @@ export function renderSettings(host: HTMLElement): void {
     $('s-clear').hidden = ollama;
     $('s-ollama-models').hidden = !ollama;
     $('s-token-settings').hidden = provider !== 'openai';
-    $('s-key-label').textContent = vertex ? 'Google Cloud OAuth access token' : 'OpenAI API key';
-    $('s-key-hint').textContent = vertex ? 'Paste a short-lived token from gcloud auth print-access-token.' : 'Use the API key for the configured endpoint.';
+    if (vertex) {
+      $('s-key-label').textContent = 'Google Cloud OAuth access token';
+      $('s-key-hint').textContent = 'Paste a short-lived token from gcloud auth print-access-token.';
+    }
     $('s-url-label').textContent = ollama ? 'Ollama base URL' : 'Base URL';
-    $('s-url-hint').textContent = vertex ? 'Leave blank to use the Google endpoint for this location.' : '';
+    $('s-url-hint').textContent = vertex ? 'Leave blank to use the Google endpoint for this location.' :
+      ollama ? 'Use the native Ollama URL. For /v1/chat/completions, choose OpenAI.' : '';
     url.placeholder = ollama ? OLLAMA_BASE_URL : OPENAI_BASE_URL;
     model.placeholder = provider === 'openai' ? 'gpt-6-luna' : vertex ? 'gemini-2.5-flash' : 'qwen2.5:7b';
     $('s-models').replaceChildren(...Object.entries(PROVIDERS[provider].models).map(([id, hint]) => new Option(hint, id)));

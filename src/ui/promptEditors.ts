@@ -3,7 +3,7 @@ import { digitPrompt } from '../digitRequest';
 import { state } from './state';
 
 const abcDefault = abcOriginal.trimEnd().replaceAll('\r\n', '\n');
-const abcRule = abcDefault.split('\n').at(-1)!;
+export const abcOutputRule = abcDefault.split('\n').at(-1)!;
 
 function editor(id: string, method: string, hint: string) {
   return `<details class="prompt-editor">
@@ -12,13 +12,13 @@ function editor(id: string, method: string, hint: string) {
       <label for="${id}">System prompt</label>
       <button type="button" class="secondary" id="${id}-reset">Restore original</button>
     </div>
-    <textarea id="${id}" lang="fr" rows="16" aria-describedby="${id}-hint"></textarea>
+    <textarea id="${id}" lang="en" rows="16" aria-describedby="${id}-hint"></textarea>
     <small id="${id}-hint">${hint}</small>
   </details>`;
 }
 
 export const promptEditors = `<div class="prompt-editors">
-  ${editor('s-custom', 'Method 1 · Digits 1–9', 'Edit the positive and negative signals, rules and rating examples. The single-digit output instruction stays in effect.')}
+  ${editor('s-custom', 'Method 1 · Digits 1–9', 'Edit how the model tracks changes in motivation and rates the final decision. The single-digit output instruction stays in effect.')}
   ${editor('s-custom-abc', 'Method 2 · A/B/C', 'Edit the class descriptions and rules in ABC order. Keep the A = cold, B = warm and C = hot headings for the reversed order and bias check.')}
 </div>
 <small>Edits apply to the next scoring run in this session. Restoring one prompt leaves the other unchanged.</small>`;
@@ -47,8 +47,8 @@ export function mountPromptEditors(host: HTMLElement) {
     syncDigit();
     syncAbc();
     const abc = state.customAbc
-      ? state.customAbc.replace(abcRule, '').trimEnd() + '\n\n' + abcRule
-      : abcOriginal;
+      ? state.customAbc.replace(abcOutputRule, '').trimEnd() + '\n\n' + abcOutputRule
+      : abcDefault;
     const cba = reverseAbc(abc);
     if (needReverse && !cba) {
       const area = host.querySelector<HTMLTextAreaElement>('#s-custom-abc')!;

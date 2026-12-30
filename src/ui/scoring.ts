@@ -5,7 +5,7 @@ import { samplePositions } from '../positionBias';
 import { MAX_TOP_LOGPROBS } from '../providers';
 /** « Scoring » tab: run both methods, show progress, cache results. */
 import { digitDiagnostics, requestDigit } from '../digitRequest';
-import { mountPromptEditors, promptEditors } from './promptEditors';
+import { abcOutputRule, mountPromptEditors, promptEditors } from './promptEditors';
 import { chatCompletion, LlmError, validateLlmSettings, type ChatResponse } from '../llm';
 import { cacheGet, cacheKey, cachePut, cacheClear, sha256 } from '../cache';
 import { makeController, runLimited } from '../queue';
@@ -66,6 +66,8 @@ export function renderScoring(host: HTMLElement): void {
           ${!FUSION_VALIDATED ? ' · Provisional settings pending validation' : ''}
           · Adjust weights on the Results page.
         </p>
+        <p>Both prompts infer the domain of each conversation and follow changes in the prospect’s motivation.
+          Each method rates the prospect’s readiness to act at the end of the exchange.</p>
         ${promptEditors}
       </div>
 
@@ -240,7 +242,7 @@ export function renderScoring(host: HTMLElement): void {
       const common = { text: row.textAnonymised, model: settings.model, baseUrl: settings.baseUrl, topLogprobs: run.top_logprobs };
       const request = (prompt: string) => chatCompletion(settings, [
         { role: 'system', content: prompt },
-        { role: 'user', content: `<conversation>\n${row.textAnonymised}\n</conversation>` }
+        { role: 'user', content: `<conversation>\n${row.textAnonymised}\n</conversation>\n\n${abcOutputRule}` }
       ]);
       async function digits() {
         const key = await cacheKey({ ...common, method: 'digit', promptVersion: PROTOCOL.scoringVersion + digitPromptHash });

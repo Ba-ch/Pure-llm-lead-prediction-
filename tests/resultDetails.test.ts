@@ -77,11 +77,16 @@ describe('detailed scoring results', () => {
     expect(first).not.toHaveProperty('fusion_rule');
     expect(state.results[0].run?.fusionParams).toEqual(DEFAULT_FUSION_PARAMS);
     expect(host.querySelector('#s-fusion')).toBeNull();
-    const requestBody = JSON.parse(fetch.mock.calls[0][1].body);
-    const rule = 'Réponds uniquement par un seul caractère ASCII parmi : 1 2 3 4 5 6 7 8 9.\nInterdit : chiffres arabes-indiens, chiffres pleine largeur, lettres, mots, ponctuation, espaces, explication.';
-    expect(requestBody.messages[0].content.endsWith(rule)).toBe(true);
-    expect(requestBody.messages[1].content).toBe(`<conversation>\n${scoredText}\n</conversation>\n\n${rule}`);
-    expect(requestBody).not.toHaveProperty('response_format');
+    const rules = [
+      'Return exactly one ASCII digit from 1 to 9.\nDo not include spaces, punctuation, words or an explanation.',
+      'Return exactly one uppercase letter from A, B or C with no spaces or other text.'
+    ];
+    for (const [i, rule] of rules.entries()) {
+      const requestBody = JSON.parse(fetch.mock.calls[i][1].body);
+      expect(requestBody.messages[0].content.endsWith(rule)).toBe(true);
+      expect(requestBody.messages[1].content).toBe(`<conversation>\n${scoredText}\n</conversation>\n\n${rule}`);
+      expect(requestBody).not.toHaveProperty('response_format');
+    }
     expect(host.querySelectorAll('.digit-bar')).toHaveLength(9);
     expect(first).not.toHaveProperty('p_digit_0');
     expect(Object.keys(first).filter(k => k.startsWith('p_digit_'))).toEqual(
@@ -136,7 +141,12 @@ describe('detailed scoring results', () => {
     const digit = host.querySelector<HTMLTextAreaElement>('#s-custom')!;
     const abc = host.querySelector<HTMLTextAreaElement>('#s-custom-abc')!;
     const originalDigit = digit.value, originalAbc = abc.value;
-    expect(originalDigit).toContain('Signaux positifs');
+    for (const editor of [digit, abc]) {
+      expect(editor.lang).toBe('en');
+      expect(editor.value).toContain('Infer the domain');
+      expect(editor.value).toContain('Track motivation');
+      expect(editor.value).toContain('each user turn');
+    }
     expect(originalAbc).toContain('C = hot');
     const run = host.querySelector<HTMLButtonElement>('#s-run')!;
     const start = async () => {
@@ -145,17 +155,17 @@ describe('detailed scoring results', () => {
       expect(state.results[0]?.status).toBe('ok');
     };
     host.querySelector<HTMLInputElement>('#s-bias-n')!.value = '1';
-    digit.value += '\nSignal personnalisé';
-    abc.value = abc.value.replace('C = hot :', 'C = hot : réservation,');
+    digit.value += '\nCustom signal';
+    abc.value = abc.value.replace('C = hot.', 'C = hot. Confirmed booking.');
     await start();
-    expect(sent[0]).toMatch(/Signal personnalisé[^]*ASCII/);
+    expect(sent[0]).toMatch(/Custom signal[^]*ASCII/);
     expect(sent[0].match(/ASCII/g)).toHaveLength(1);
-    expect(sent[1]).toContain('C = hot : réservation,');
-    expect(sent[2]).toMatch(/A = hot : réservation,[^]*B = warm[^]*C = cold/);
+    expect(sent[1]).toContain('C = hot. Confirmed booking.');
+    expect(sent[2]).toMatch(/A = hot\. Confirmed booking\.[^]*B = warm[^]*C = cold/);
     const edited = state.results[0].run!;
     host.querySelector<HTMLButtonElement>('#s-custom-reset')!.click();
     expect(digit.value).toBe(originalDigit);
-    expect(abc.value).toContain('réservation,');
+    expect(abc.value).toContain('Confirmed booking.');
     await start();
     expect(sent).toHaveLength(4);
     expect(state.results[0].run?.abcPromptHash).toBe(edited.abcPromptHash);

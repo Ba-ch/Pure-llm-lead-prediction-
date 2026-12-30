@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
+    "vllm:proxy": "vite-node scripts/serveVllm.ts",
     "fusion:validate": "vite-node scripts/fusion.ts validate",
     "fusion:evaluate": "vite-node scripts/fusion.ts evaluate",
     "test": "vitest run",

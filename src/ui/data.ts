@@ -94,6 +94,8 @@ export function renderData(host: HTMLElement, openResults?: () => void): void {
           <div><label for="d-syn-warm">Warm</label><input id="d-syn-warm" type="text" aria-describedby="d-syn-help" /></div>
           <div><label for="d-syn-hot">Hot</label><input id="d-syn-hot" type="text" aria-describedby="d-syn-help" /></div>
         </div>
+        <p id="d-label-preview" aria-live="polite"></p>
+        <div id="d-unmapped-labels"></div>
         <div id="d-syn-error" role="status"></div>
       </div>
 
@@ -153,6 +155,58 @@ export function renderData(host: HTMLElement, openResults?: () => void): void {
   let table: ParsedTable | null = null;
   let saved: RowResult[] | null = null;
 
+  function selectedRows() {
+    const max = parseInt(limit.value, 10);
+    const rows = table?.rows ?? [];
+    return max > 0 ? rows.slice(0, max) : rows;
+  }
+
+  function readSynonyms(): LabelSynonyms {
+    function aliases(field: HTMLInputElement, className: ClassName) {
+      const values = field.value.split(',').map(value => value.trim()).filter(Boolean);
+      return values.length ? values : DEFAULT_SYNONYMS[className];
+    }
+    return { cold: aliases(synCold, 'cold'), warm: aliases(synWarm, 'warm'), hot: aliases(synHot, 'hot') };
+  }
+
+  function previewHumanLabels() {
+    const preview = $('d-label-preview');
+    const unmapped = $('d-unmapped-labels');
+    unmapped.replaceChildren();
+    const column = colLabel.value;
+    if (!table || !column) {
+      preview.textContent = table ? 'Select a human label column to preview its mapping.' : '';
+      return;
+    }
+    const values = [...new Set(selectedRows().map(row => String(row[column] ?? '').trim()).filter(Boolean))];
+    try {
+      const { labels } = normaliseLabels(values, readSynonyms());
+      const entries = values.slice(0, 20).map((value, index) => `“${value}” → ${labels[index] ?? 'unmapped'}`);
+      if (values.length > entries.length) entries.push(`+${values.length - entries.length} more`);
+      preview.textContent = `${column} · ${entries.join(' · ') || 'No labels in the selected rows.'}`;
+      for (const [index, value] of values.entries()) {
+        if (labels[index] || value.includes(',')) continue;
+        const label = document.createElement('label');
+        label.textContent = `Assign “${value}” `;
+        const select = document.createElement('select');
+        select.add(new Option('Choose a class', ''));
+        for (const name of CLASSES) select.add(new Option(name, name));
+        select.onchange = () => {
+          if (!select.value) return;
+          const name = select.value as ClassName;
+          const field = { cold: synCold, warm: synWarm, hot: synHot }[name];
+          field.value = [...readSynonyms()[name], value].join(', ');
+          previewHumanLabels();
+          (unmapped.querySelector('select') ?? field).focus();
+        };
+        label.append(select);
+        unmapped.append(label);
+      }
+    } catch (error) {
+      preview.textContent = (error as Error).message;
+    }
+  }
+
   function updateMode() {
     const local = offline.checked || !!saved;
     $('d-mode').hidden = !!saved;
@@ -170,7 +224,10 @@ export function renderData(host: HTMLElement, openResults?: () => void): void {
     $('d-columns').style.display = table ? '' : 'none';
     const size = table?.rows.length ?? saved?.length;
     count.textContent = size ? size + ' rows imported' : '';
-    if (!table) return;
+    if (!table) {
+      previewHumanLabels();
+      return;
+    }
     const { headers } = table;
     function fill(select: HTMLSelectElement, blank: string, selected: string) {
       select.replaceChildren();
@@ -186,8 +243,10 @@ export function renderData(host: HTMLElement, openResults?: () => void): void {
       fill(colLabel, '—', columns.label);
     } else {
       fill(colText, '', headers.find(h => /conv|text|message/i.test(h)) ?? headers[0]);
-      fill(colLabel, '—', headers.find(h => /^label(_1|1)?$/i.test(h)) ?? '');
+      const { label } = suggestPredictionColumns(headers);
+      fill(colLabel, '—', label || headers.find(h => /^label[ _-]?1?$/i.test(h)) || '');
     }
+    previewHumanLabels();
   }
 
   // The two imports use independent mappings so a prediction code cannot alter later scoring.
@@ -201,7 +260,14 @@ export function renderData(host: HTMLElement, openResults?: () => void): void {
   };
   colPrediction.onchange = () => {
     if (colLabel.value === colPrediction.value) colLabel.value = '';
+    previewHumanLabels();
   };
+  colLabel.onchange = () => {
+    synError.replaceChildren();
+    errors.replaceChildren();
+    previewHumanLabels();
+  };
+  for (const field of [synCold, synWarm, synHot, limit]) field.oninput = previewHumanLabels;
 
   fileInput.onchange = async () => {
     const f = fileInput.files?.[0];
@@ -248,15 +314,7 @@ export function renderData(host: HTMLElement, openResults?: () => void): void {
     } else {
       anonErr.innerHTML = '';
     }
-    const readAliases = (input: HTMLInputElement, className: ClassName): string[] => {
-      const aliases = input.value.split(',').map(s => s.trim()).filter(Boolean);
-      return aliases.length ? aliases : DEFAULT_SYNONYMS[className];
-    };
-    const synonyms: LabelSynonyms = {
-      cold: readAliases(synCold, 'cold'),
-      warm: readAliases(synWarm, 'warm'),
-      hot: readAliases(synHot, 'hot')
-    };
+    const synonyms = readSynonyms();
 
     const lim = parseInt(limit.value, 10);
     const limitN = lim > 0 ? lim : null;
@@ -264,7 +322,7 @@ export function renderData(host: HTMLElement, openResults?: () => void): void {
     const colT = colText.value;
     const colL = colLabel.value;
 
-    const rawRows = limitN ? table.rows.slice(0, limitN) : table.rows;
+    const rawRows = selectedRows();
     if (offline.checked) {
       const columns = { prediction: colPrediction.value, label: colL, text: colT, id: colId.value };
       errors.replaceChildren();
